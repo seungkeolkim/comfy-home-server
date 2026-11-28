@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 import home_server.application as application_module
 from home_server.anima_prompt_sections import split_anima_prompt_sections
-from home_server.tag_builder import MAX_PROMPT_LENGTH
 from test_application import FakeComfyClient, create_processing_test_app
 from test_submission_worker import GatedSubmissionClient, wait_for_admission
 
@@ -40,13 +39,17 @@ def test_empty_prompt_sections_are_rejected(prompt_text) -> None:
         split_anima_prompt_sections({"prompt": prompt_text})
 
 
-def test_prompt_length_limit_is_applied_per_section() -> None:
-    """전체 원문이 길어도 각 블록의 기존 길이 제한을 충족하면 허용합니다."""
+def test_long_prompt_sections_have_no_character_limit() -> None:
+    """전체 원문과 개별 블록이 과거 한도를 넘더라도 공통 Negative까지 그대로 보존합니다."""
 
-    full_section = "a" * MAX_PROMPT_LENGTH
-    assert len(split_anima_prompt_sections({"prompt": f"{full_section}\n-----\n{full_section}"})) == 2
-    with pytest.raises(ValueError, match="Prompt 2:.*길이 제한"):
-        split_anima_prompt_sections({"prompt": "first\n-----\n" + "a" * (MAX_PROMPT_LENGTH + 1)})
+    first_prompt = "요리 장면, " * 10_000
+    second_prompt = "식사 장면, " * 12_000
+    negative_prompt = "noise, " * 8_000
+    prompt_sections = split_anima_prompt_sections({
+        "prompt": f"{first_prompt}\n-----\n{second_prompt}", "negative": negative_prompt,
+    })
+    assert [section["prompt"] for section in prompt_sections] == [first_prompt.strip(), second_prompt.strip()]
+    assert all(section["negative"] == negative_prompt for section in prompt_sections)
 
 
 def create_prompt_section_tags(client: TestClient) -> list[str]:

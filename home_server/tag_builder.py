@@ -13,7 +13,6 @@ TAG_REFERENCE_PATTERN = re.compile(r"\[([A-Z][A-Z0-9_]*)\]")
 MAX_SELECTED_TAGS = 200
 MAX_TAG_DEPTH = 32
 MAX_TAG_REPLACEMENTS = 256
-MAX_PROMPT_LENGTH = 16_000
 
 
 def referenced_tag_keys(template_text: str) -> list[str]:
@@ -28,19 +27,15 @@ def anima_prompt(body: dict[str, Any]) -> str:
     prompt_text = body.get("prompt")
     if not isinstance(prompt_text, str) or not prompt_text.strip():
         raise ValueError("Anima Prompt를 입력해 주세요.")
-    if len(prompt_text) > MAX_PROMPT_LENGTH:
-        raise ValueError("Anima Prompt 길이 제한을 초과했습니다.")
     return prompt_text
 
 
 def anima_negative_prompt(body: dict[str, Any]) -> str:
-    """비어 있어도 되는 Negative Prompt의 타입과 길이를 검증합니다."""
+    """비어 있어도 되는 Negative Prompt의 타입을 검사하고 길이 제한 없이 반환합니다."""
 
     negative_text = body.get("negative", "")
     if not isinstance(negative_text, str):
         raise ValueError("Negative Prompt는 문자열이어야 합니다.")
-    if len(negative_text) > MAX_PROMPT_LENGTH:
-        raise ValueError("Negative Prompt 길이 제한을 초과했습니다.")
     return negative_text
 
 
@@ -148,9 +143,6 @@ def resolve_tag_text(
             })
             return expand_text(chosen_tag["content"], depth + 1)
 
-        expanded_text = TAG_REFERENCE_PATTERN.sub(replace_reference, template_text)
-        if len(expanded_text) > MAX_PROMPT_LENGTH:
-            raise ValueError("태그 치환 후 Prompt 길이 제한을 초과했습니다.")
-        return expanded_text
+        return TAG_REFERENCE_PATTERN.sub(replace_reference, template_text)
 
     return expand_text(template_text, 0), selected_path

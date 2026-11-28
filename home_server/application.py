@@ -50,7 +50,7 @@ from .style_evolution_routes import create_style_evolution_router
 from .style_voting_routes import create_style_voting_router
 from .output_roots import STYLE_OUTPUT_PREFIX, STYLE_OUTPUT_ROOT_NAME, resolve_managed_file
 from .tag_builder import (
-    MAX_PROMPT_LENGTH, MAX_SELECTED_TAGS, anima_negative_prompt, anima_prompt,
+    MAX_SELECTED_TAGS, anima_negative_prompt, anima_prompt,
     resolve_anima_prompts, resolve_tag_text, validate_tag_selection,
 )
 from .tag_transfer import TagImportInput
@@ -130,13 +130,11 @@ def selected_anima_prompt_section_tags(
 
 
 def minimax_prompt_template(body: dict[str, Any]) -> str:
-    """태그 치환 전 MiniMax Prompt의 타입과 길이를 검증하고 원문을 반환합니다."""
+    """태그 치환 전 MiniMax Prompt의 타입과 필수 입력 여부를 검사하고 원문을 반환합니다."""
 
     prompt_text = body.get("prompt")
     if not isinstance(prompt_text, str) or not prompt_text.strip():
         raise ValueError("MiniMax Prompt를 입력해 주세요.")
-    if len(prompt_text) > MAX_PROMPT_LENGTH:
-        raise ValueError("MiniMax Prompt 길이 제한을 초과했습니다.")
     return prompt_text
 
 

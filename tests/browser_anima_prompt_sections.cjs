@@ -98,6 +98,15 @@ async function verifyPromptSectionGeneration(browser, viewport, screenshotName) 
     await browserPage.goto("http://home-server.test/");
     await browserPage.locator('#generate-preset option[value="multiple-situations"]').waitFor({ state: "attached" });
     await browserPage.locator("#generate-preset").selectOption("multiple-situations");
+    const longPromptText = "긴 Prompt 본문, ".repeat(20_000);
+    for (const fieldIdentifier of ["generate-anima-prompt", "generate-negative"]) {
+      const promptField = browserPage.locator(`#${fieldIdentifier}`);
+      const originalFieldValue = await promptField.inputValue();
+      assert.equal(await promptField.getAttribute("maxlength"), null);
+      await promptField.fill(longPromptText);
+      assert.equal(await promptField.inputValue(), longPromptText);
+      await promptField.fill(originalFieldValue);
+    }
     await browserPage.locator("#generate-count").fill("3");
     assert.equal(await browserPage.locator("#generate-anima-prompt").inputValue(), originalPrompt);
     assert.equal(await browserPage.locator("#anima-submit-summary").textContent(), "Prompt 2개 × 각 3장 = 작업 2개 · 총 6장");

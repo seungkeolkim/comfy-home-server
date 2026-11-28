@@ -2,7 +2,7 @@
 
 import pytest
 
-from home_server.tag_builder import MAX_PROMPT_LENGTH, resolve_anima_prompts, resolve_tag_prompt, validate_tag_selection
+from home_server.tag_builder import resolve_anima_prompts, resolve_tag_prompt, validate_tag_selection
 
 
 def tag_entry(tag_id: str, tag_key: str, content: str, weight: float = 1) -> dict:
@@ -155,12 +155,40 @@ def test_negative_references_reject_missing_candidates_and_cycles(selected_tags:
         resolve_anima_prompts({"prompt": "portrait", "negative": "[AVOID]"}, selected_tags, 77)
 
 
-@pytest.mark.parametrize("negative_text", [None, [], 123, "a" * (MAX_PROMPT_LENGTH + 1)])
-def test_negative_prompt_validates_type_and_length(negative_text) -> None:
-    """잘못된 타입을 문자열로 강제 변환하지 않고 Negative 길이 제한도 검사합니다."""
+@pytest.mark.parametrize("negative_text", [None, [], 123])
+def test_negative_prompt_validates_type(negative_text) -> None:
+    """잘못된 타입을 문자열로 강제 변환하지 않고 Negative 입력을 거부합니다."""
 
     with pytest.raises(ValueError, match="Negative Prompt"):
         resolve_anima_prompts({"prompt": "portrait", "negative": negative_text}, [], 77)
+
+
+@pytest.mark.parametrize("prompt_length", [16_001, 256_000])
+def test_long_positive_and_negative_prompts_preserve_complete_text(prompt_length: int) -> None:
+    """과거 한도를 넘는 Positive와 Negative 원문을 잘라내거나 거부하지 않습니다."""
+
+    prompt_text = "장" * prompt_length
+    negative_text = "피" * prompt_length
+    resolved_prompt, resolved_negative, selected_path, negative_selected_path = resolve_anima_prompts(
+        {"prompt": prompt_text, "negative": negative_text}, [], 77,
+    )
+    assert resolved_prompt == prompt_text
+    assert resolved_negative == negative_text
+    assert selected_path == negative_selected_path == []
+
+
+def test_tag_expansion_can_exceed_previous_prompt_length_limit() -> None:
+    """짧은 원본의 반복 참조가 확장되며 16,000자를 넘어도 양쪽 Prompt를 보존합니다."""
+
+    selected_tags = [tag_entry("details", "DETAIL", "자세한 묘사 " * 1000)]
+    prompt_text = "[DETAIL], " * 4
+    expected_text = (selected_tags[0]["content"] + ", ") * 4
+    resolved_prompt, resolved_negative, selected_path, negative_selected_path = resolve_anima_prompts(
+        {"prompt": prompt_text, "negative": prompt_text}, selected_tags, 77,
+    )
+    assert len(expected_text) > 16_000
+    assert resolved_prompt == resolved_negative == expected_text
+    assert len(selected_path) == len(negative_selected_path) == 4
 
 
 def test_empty_negative_keeps_positive_selection_unchanged() -> None:

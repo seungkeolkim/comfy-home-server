@@ -69,6 +69,8 @@ MiniMax 해상도는 첫 선택 이미지의 실제 크기(EXIF 표시 방향 �
 
 Anima의 **프롬프트당 생성 장수** N은 각 Prompt에 적용합니다. Prompt 입력에서 한 줄 전체를 `-----`처럼 하이픈 5개 이상으로 작성하면 별도 Prompt로 나눕니다. 구분자 앞뒤 공백과 Windows 줄바꿈을 허용하고 빈 블록은 건너뜁니다. 문장 중간의 하이픈, Negative Prompt와 태그 확장 결과는 분리하지 않습니다. 화면에서 `Prompt 2개 × 각 3장 = 작업 2개 · 총 6장`처럼 전체 규모를 확인할 수 있습니다.
 
+일반 생성 화면의 Anima·MiniMax Prompt와 Anima Negative Prompt는 앱에서 글자 수를 제한하지 않습니다. Preset 저장·미리보기·작업 제출과 태그 치환 결과에도 같은 기준을 적용하며, 여러 Prompt를 나눈 개별 블록에도 글자 수 제한이 없습니다.
+
 각 Prompt는 독립된 Job으로 등록하며 입력 순서대로 ComfyUI에 N개의 개별 요청을 제출합니다. 이미지마다 태그 항목과 wildcard, random seed를 새로 선택하고 한 장씩 생성하므로 같은 캐릭터가 우연히 다시 나올 수 있습니다. Negative Prompt·선택한 태그 후보·LoRA·Workflow 옵션·작업 설명·분류는 모든 Job에 공통 적용합니다. 미리보기는 Prompt별로 표시하고 실제 생성 시 다시 추첨합니다. Preset은 구분자가 포함된 전체 원문을 저장하며, 개별 작업의 생성 입력 복원은 해당 Prompt와 장수만 가져옵니다.
 
 `POST /api/batches`는 전체 Prompt를 검증하고 하나의 Transaction으로 모든 Job을 저장한 뒤 Job별 Queue에 연속 접수합니다. 응답의 `jobs`에는 입력 순서대로 `job_id`·`request_ids`·`section_index`가 있고 `job_count`·`request_count`·전체 `request_ids`를 함께 반환합니다. 단일 Job은 기존 `job_id`도 유지합니다. 작업 입력 Metadata와 목록 요약의 `prompt_section`에는 공통 `submission_identifier`와 `section_index`·`section_count`를 저장하며, 작업 카드에 `Prompt 1/2`처럼 표시합니다. 작업마다 취소·삭제·결과 조회가 독립적으로 동작합니다. `POST /api/prompts/preview`의 `count`는 Prompt별 예시 수이며 기존 `examples`와 함께 `prompt_sections`별 예시를 반환합니다.
