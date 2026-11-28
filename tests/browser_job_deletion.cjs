@@ -293,6 +293,7 @@ async function main() {
     assert.equal(await page.locator("#delete-selected-job-outputs").isDisabled(), true);
     assert.equal(await page.locator("[data-select-job]:enabled").count(), 0);
     assert.equal(await page.locator("#jobs-pagination").getAttribute("inert"), "");
+    assert.equal(await page.locator("#jobs-page-jump-form").getAttribute("inert"), "");
     await page.locator("#delete-selected-job-outputs").evaluate(button => button.click());
     assert.equal(dialogs.length, 3);
     releaseDeletion();

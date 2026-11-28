@@ -408,6 +408,15 @@
               <span class="hint">현재 분류·검색 범위에서 선택합니다. 진행 중·삭제 보호 작업도 분류 변경은 가능합니다.</span>
             </div>
           </div>
+          <div id="jobs-page-overview" class="jobs-page-overview hidden">
+            <p id="jobs-page-summary" class="hint" role="status" aria-live="polite"></p>
+            <form id="jobs-page-jump-form" class="jobs-page-jump hidden">
+              <label for="jobs-page-number">페이지 이동</label>
+              <input id="jobs-page-number" type="number" min="1" step="1" required inputmode="numeric" aria-label="이동할 작업 페이지" aria-describedby="jobs-page-summary" />
+              <span id="jobs-page-total" class="hint"></span>
+              <button class="button subtle small" type="submit">이동</button>
+            </form>
+          </div>
           <p id="jobs-loading-status" class="hint" role="status" aria-live="polite"></p>
           <div id="jobs-list" class="stack"></div>
           <nav id="jobs-pagination" class="jobs-pagination hidden" aria-label="작업 이력 페이지"></nav>

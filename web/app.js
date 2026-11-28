@@ -2895,6 +2895,7 @@ function updateJobSelectionControls() {
   else clearJobsFilterLink.href = navigationUrl({ viewName: "jobs", pageNumber: 1,
     jobFolderId: applicationState.jobFolderId, jobSearch: applicationState.jobSearch });
   element("jobs-pagination").toggleAttribute("inert", selectionIsBusy);
+  element("jobs-page-jump-form").toggleAttribute("inert", selectionIsBusy);
   element("jobs-folder-tree").toggleAttribute("inert", selectionIsBusy);
   element("jobs-search-form").toggleAttribute("inert", selectionIsBusy);
   const scopeIsChanging = applicationState.jobsSelectionScope !== null && applicationState.jobsSelectionScope !== currentJobHistoryScope();
@@ -3387,24 +3388,65 @@ function paginationLinkMarkup(viewName, pageNumber, label, { current = false, di
   return `<a ${classAttribute} ${pageAttribute}${currentAttribute} data-navigation href="${escapeHtml(navigationUrl(destination))}">${escapeHtml(label)}</a>`;
 }
 
-/** 현재 페이지와 인접한 페이지로 이동할 링크를 표시합니다. */
-function renderJobsPagination(page, totalPages) {
+/** 전체 작업·페이지 수와 직접 이동 입력을 갱신하고 처음·마지막을 포함한 페이지를 표시합니다. */
+function renderJobsPagination(page = applicationState.jobsPage, totalPages = 1, totalJobs = applicationState.jobsMatchedCount) {
+  element("jobs-page-overview").classList.remove("hidden");
+  const summaryText = `총 ${totalJobs.toLocaleString("ko-KR")}개 · ${totalJobs ? page : 0} / ${totalJobs ? totalPages : 0} 페이지`;
+  const summaryElement = element("jobs-page-summary");
+  if (summaryElement.textContent !== summaryText) summaryElement.textContent = summaryText;
+  const pageJumpForm = element("jobs-page-jump-form");
+  const pageNumberInput = element("jobs-page-number");
+  const paginationScope = currentJobHistoryScope();
+  pageJumpForm.classList.toggle("hidden", totalPages <= 1);
+  pageNumberInput.max = totalPages;
+  element("jobs-page-total").textContent = `/ ${totalPages.toLocaleString("ko-KR")}`;
+  if (pageJumpForm.dataset.currentPage !== String(page) || pageJumpForm.dataset.scope !== paginationScope) {
+    pageJumpForm.dataset.currentPage = String(page);
+    pageJumpForm.dataset.scope = paginationScope;
+    pageNumberInput.value = page;
+  }
   const pagination = element("jobs-pagination");
   pagination.classList.toggle("hidden", totalPages <= 1);
+  const paginationSignature = JSON.stringify([page, totalPages, paginationScope]);
+  if (pagination.dataset.paginationSignature === paginationSignature) return;
+  pagination.dataset.paginationSignature = paginationSignature;
   if (totalPages <= 1) {
     pagination.innerHTML = "";
     return;
   }
   const pageButtons = [];
-  const firstPage = Math.max(1, page - 2);
-  const lastPage = Math.min(totalPages, page + 2);
+  const visiblePageCount = 7;
+  const firstPage = Math.max(1, Math.min(page - 3, totalPages - visiblePageCount + 1));
+  const lastPage = Math.min(totalPages, firstPage + visiblePageCount - 1);
+  const pageGapMarkup = '<span class="jobs-page-gap" aria-hidden="true">…</span>';
+  if (firstPage > 1) pageButtons.push(paginationLinkMarkup("jobs", 1, 1));
+  if (firstPage > 2) pageButtons.push(pageGapMarkup);
   for (let pageNumber = firstPage; pageNumber <= lastPage; pageNumber += 1) {
     pageButtons.push(paginationLinkMarkup("jobs", pageNumber, pageNumber, { current: pageNumber === page }));
   }
+  if (lastPage < totalPages - 1) pageButtons.push(pageGapMarkup);
+  if (lastPage < totalPages) pageButtons.push(paginationLinkMarkup("jobs", totalPages, totalPages));
   pagination.innerHTML = `
+    <div class="jobs-page-links">
     ${paginationLinkMarkup("jobs", page - 1, "이전", { disabled: page === 1 })}
     ${pageButtons.join("")}
-    ${paginationLinkMarkup("jobs", page + 1, "다음", { disabled: page === totalPages })}`;
+    ${paginationLinkMarkup("jobs", page + 1, "다음", { disabled: page === totalPages })}
+    </div>
+    <span class="hint">${page} / ${totalPages.toLocaleString("ko-KR")} 페이지</span>`;
+}
+
+/** 현재 분류·검색·선택을 유지하며 입력한 작업 페이지로 이동합니다. */
+function submitJobPageJump(event) {
+  event.preventDefault();
+  if (jobSelectionIsBusy()) return;
+  const pageNumberInput = element("jobs-page-number");
+  const requestedPage = pageNumberInput.valueAsNumber;
+  const totalPages = Number(pageNumberInput.max);
+  if (!Number.isSafeInteger(requestedPage) || requestedPage < 1 || requestedPage > totalPages) {
+    showNotice(`1~${totalPages} 사이의 페이지 번호를 입력해 주세요.`, true);
+    return;
+  }
+  switchView("jobs", { pageNumber: requestedPage, resetScroll: true });
 }
 
 /** 앱이 제출한 상위 작업과 하위 요청의 최신 상태를 표시합니다. */
@@ -3483,10 +3525,10 @@ async function refreshJobPages() {
       for (const selectedJobId of applicationState.selectedJobIds) {
         if (!applicationState.selectableJobIds.has(selectedJobId)) applicationState.selectedJobIds.delete(selectedJobId);
       }
+      renderJobsPagination(response.page, response.total_pages, response.total);
       const renderSignature = JSON.stringify([response.items, candidates, jobsPage, selectionScope, folders.items]);
       if (renderSignature !== applicationState.jobsRenderSignature) {
         applicationState.jobsRenderSignature = renderSignature;
-        renderJobsPagination(response.page, response.total_pages);
         renderJobsList();
       }
       updateJobElapsedTimeLabels();
@@ -4817,6 +4859,7 @@ function bindEvents() {
   element("submit-button").addEventListener("click", () =>
     runAction(submitBatch),
   );
+  element("jobs-page-jump-form").addEventListener("submit", submitJobPageJump);
   element("toggle-job-selection").addEventListener("click", () => {
     if (jobSelectionIsBusy()) return;
     applicationState.jobSelectionMode = !applicationState.jobSelectionMode;
