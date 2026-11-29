@@ -341,7 +341,10 @@
               <p id="anima-submit-summary" class="hint" role="status"></p>
               <label for="job-description">작업 설명 · 선택</label>
               <input id="job-description" type="text" maxlength="200" placeholder="예: 아침 조명 비교" />
-              <label for="job-history-folder">작업 분류 · 선택</label>
+              <div class="submission-folder-heading">
+                <label for="job-history-folder">작업 분류 · 선택</label>
+                <button id="create-submission-job-folder" class="button subtle small" type="button" aria-haspopup="dialog" aria-controls="job-folder-editor" disabled>＋ 새 분류</button>
+              </div>
               <select id="job-history-folder"><option value="">미분류</option></select>
             </div>
             <div class="inline-actions">

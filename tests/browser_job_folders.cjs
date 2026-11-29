@@ -117,6 +117,122 @@ async function verifySelectedJobOutputMovement(page, baseUrl, runtimeDirectory, 
   }
 }
 
+/** 매 요청마다 추첨하는 Seed를 제외하고 사용자가 입력한 생성 초안을 읽습니다. */
+async function readSubmissionDraft(page) {
+  return page.evaluate(() => ({
+    body: generateBody(),
+    settings: {
+      width: Number(element("anima-width").value), height: Number(element("anima-height").value),
+      steps: Number(element("anima-steps").value), cfg: Number(element("anima-cfg").value),
+    },
+    description: element("job-description").value, count: element("generate-count").value,
+  }));
+}
+
+/** 생성 화면의 분류 생성·자동 선택·입력 유지·오류 복구와 제출 Payload를 검증합니다. */
+async function verifySubmissionJobFolderCreation(page, baseUrl, parentFolder, childFolder, leafFolder, width) {
+  await page.locator('[data-view="generate"]:visible').first().click();
+  await page.locator("#generate-anima-prompt").fill("분류 생성 전 작성한 Prompt\nkeep this draft");
+  await page.locator("#generate-count").fill("3");
+  await page.locator("#job-description").fill("분류 생성 중 보존할 설명");
+  await page.locator("#job-history-folder").selectOption(leafFolder.folder_id);
+  const originalInputs = await readSubmissionDraft(page);
+  const originalHistoryScope = await page.evaluate(() => [applicationState.jobFolderId, applicationState.jobSearch, applicationState.jobsPage]);
+  await page.locator("#create-submission-job-folder").click();
+  assert.equal(await page.locator("#job-folder-parent").inputValue(), childFolder.folder_id);
+  assert.equal(await page.locator(`#job-folder-parent option[value="${leafFolder.folder_id}"]`).count(), 0);
+  await page.locator("#job-folder-name").fill("취소할 분류");
+  await page.evaluate(() => loadJobs());
+  assert.equal(await page.locator("#job-folder-name").inputValue(), "취소할 분류");
+  await page.locator("#job-folder-editor-cancel").click();
+  assert.equal(await page.locator("#job-history-folder").inputValue(), leafFolder.folder_id);
+  await page.waitForFunction(() => document.activeElement.id === "create-submission-job-folder");
+  await page.locator("#job-history-folder").selectOption(parentFolder.folder_id);
+  await page.locator("#create-submission-job-folder").click();
+  assert.equal(await page.locator("#job-folder-parent").inputValue(), parentFolder.folder_id);
+  await page.locator("#job-folder-name").fill("생성 화면 새 분류");
+  let releaseFolderCreation;
+  const folderCreationGate = new Promise(resolve => { releaseFolderCreation = resolve; });
+  const folderCreationRequests = [];
+
+  /** 분류 생성 응답을 지연하여 중복 저장과 저장 중 Dialog 닫기를 검증합니다. */
+  async function handleFolderCreationRequest(route) {
+    if (route.request().method() === "POST") {
+      folderCreationRequests.push(route.request().postDataJSON());
+      await folderCreationGate;
+    }
+    await route.continue();
+  }
+
+  await page.route("**/api/job-folders", handleFolderCreationRequest);
+  try {
+    const creationRequest = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/job-folders"));
+    await page.locator("#job-folder-editor-save").click();
+    await creationRequest;
+    assert.equal(await page.locator("#job-folder-name").isDisabled(), true);
+    assert.equal(await page.locator("#job-folder-editor-cancel").isDisabled(), true);
+    assert.equal(await page.locator("#create-submission-job-folder").isDisabled(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#job-folder-editor").evaluate(dialog => dialog.open), true);
+    releaseFolderCreation();
+    await page.waitForFunction(() => !document.getElementById("job-folder-editor").open && !jobHistoryFolderState.busy && !applicationState.jobsLoading);
+    const folders = await (await page.request.get(`${baseUrl}/api/job-folders`)).json();
+    const createdFolder = folders.items.find(folder => folder.name === "생성 화면 새 분류");
+    assert.equal(createdFolder.parent_id, parentFolder.folder_id);
+    assert.equal(await page.locator("#job-history-folder").inputValue(), createdFolder.folder_id);
+    await page.waitForFunction(() => document.activeElement.id === "create-submission-job-folder");
+    assert.deepEqual(await readSubmissionDraft(page), originalInputs);
+    assert.deepEqual(await page.evaluate(() => [applicationState.jobFolderId, applicationState.jobSearch, applicationState.jobsPage]), originalHistoryScope);
+    assert.deepEqual(folderCreationRequests, [{ name: "생성 화면 새 분류", parent_id: parentFolder.folder_id }]);
+    await page.locator("#create-submission-job-folder").click();
+    await page.locator("#job-folder-parent").selectOption(parentFolder.folder_id);
+    await page.locator("#job-folder-name").fill("생성 화면 새 분류");
+    await page.locator("#job-folder-editor-save").click();
+    await page.waitForFunction(() => !jobHistoryFolderState.busy && document.getElementById("job-folder-editor-status").textContent.includes("같은 이름"));
+    assert.equal(await page.locator("#job-folder-name").inputValue(), "생성 화면 새 분류");
+    assert.equal(await page.locator("#job-history-folder").inputValue(), createdFolder.folder_id);
+    await page.keyboard.press("Escape");
+    await page.locator("#job-history-folder").selectOption("");
+    await page.locator("#create-submission-job-folder").click();
+    assert.equal(await page.locator("#job-folder-parent").inputValue(), "");
+    await page.locator("#job-folder-name").fill("생성 화면 최상위");
+    await page.locator("#job-folder-editor-save").click();
+    await page.waitForFunction(() => !document.getElementById("job-folder-editor").open && !jobHistoryFolderState.busy && !applicationState.jobsLoading);
+    const selectedFolderIdentifier = await page.locator("#job-history-folder").inputValue();
+    assert.ok(selectedFolderIdentifier);
+    assert.notEqual(selectedFolderIdentifier, createdFolder.folder_id);
+    const submissionRequests = [];
+    await page.route("**/api/batches", async route => {
+      submissionRequests.push(route.request().postDataJSON());
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify({ job_count: 1, request_ids: ["submission-check"] }) });
+    });
+    const submissionResponse = page.waitForResponse(response => response.url().endsWith("/api/batches"));
+    await page.locator("#submit-button").click();
+    await submissionResponse;
+    await page.waitForFunction(() => !document.getElementById("submit-button").disabled && !applicationState.jobsLoading);
+    assert.equal(submissionRequests[0].folder_id, selectedFolderIdentifier);
+    assert.deepEqual(submissionRequests[0].body, originalInputs.body);
+    for (const [settingName, settingValue] of Object.entries(originalInputs.settings)) {
+      assert.equal(submissionRequests[0].settings[settingName], settingValue);
+    }
+    await page.unroute("**/api/batches");
+    await page.locator("#generate-workflow").selectOption("minimax_h3");
+    await page.locator("#create-submission-job-folder").click();
+    assert.equal(await page.locator("#job-folder-parent").inputValue(), selectedFolderIdentifier);
+    await page.locator("#job-folder-editor-cancel").click();
+    await page.locator("#generate-workflow").selectOption("anima");
+    await page.locator("#job-history-folder").selectOption(leafFolder.folder_id);
+    await page.locator(".submit-panel").screenshot({ path: path.join(artifactDirectory, `job-folder-generation-${width}.png`) });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.locator('[data-view="jobs"]:visible').first().click();
+    await page.waitForFunction(() => !applicationState.jobsLoading);
+  } finally {
+    releaseFolderCreation();
+    await page.unroute("**/api/job-folders", handleFolderCreationRequest);
+    await page.unroute("**/api/batches");
+  }
+}
+
 /** 같은 실제 시나리오를 Desktop·Mobile에서 반복하고 결과 화면을 남깁니다. */
 async function verifyJobHistoryFolders(browser, width) {
   const runtimeDirectory = filesystem.mkdtempSync(path.join(artifactDirectory, `job-folders-${width}-`));
@@ -145,6 +261,7 @@ async function verifyJobHistoryFolders(browser, width) {
     const background = initialFolders.items.find(folder => folder.name === "배경 실험");
     assert.equal(initialFolders.total_count, 25);
     assert.equal(await page.locator("#jobs-folder-panel").evaluate(panel => panel.open), width >= 800);
+    await verifySubmissionJobFolderCreation(page, baseUrl, root, child, leaf, width);
     await navigateHistoryFolder(page, root.folder_id);
     assert.match(await page.locator("#jobs-folder-count").textContent(), /23개/);
     await page.screenshot({ path: path.join(artifactDirectory, `job-folders-overview-${width}.png`) });
@@ -278,7 +395,7 @@ async function main() {
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge", headless: true });
   try {
     for (const width of [1280, 390]) await verifyJobHistoryFolders(browser, width);
-    process.stdout.write("Passed: job folders, bulk file movement, cancellation, busy state, partial failures, retry, protection, filters and desktop/mobile layouts.\n");
+    process.stdout.write("Passed: generation folder creation, automatic selection, preserved drafts, submission payloads, job folders, bulk file movement and desktop/mobile layouts.\n");
   } finally { await browser.close(); }
 }
 

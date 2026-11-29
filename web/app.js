@@ -31,6 +31,7 @@ const jobHistoryFolderState = {
   folders: [], totalCount: 0, unassignedCount: 0, loaded: false,
   collapsedFolderIds: new Set(), renderSignature: null,
   editingFolderId: null, movingJobIds: [], busy: false,
+  editorSourceView: "jobs", editorOpeningElement: null,
   dialogRevision: 0,
 };
 const tagManagerState = {
@@ -5216,6 +5217,7 @@ function renderJobHistoryFolders() {
   element("delete-job-folder").disabled = Boolean(currentFolder?.managed_by_style);
   element("create-job-folder").disabled = currentFolder?.managed_by_style || jobSelectionIsBusy() || !state.loaded || currentFolder?.depth === 3;
   element("create-job-folder").title = currentFolder?.depth === 3 ? "최대 3단계입니다. 상위 분류를 선택해 주세요." : "선택한 분류 아래에 새 분류 만들기";
+  element("create-submission-job-folder").disabled = jobSelectionIsBusy() || !state.loaded;
   element("clear-jobs-search").classList.toggle("hidden", !applicationState.jobSearch);
   element("jobs-folder-status").textContent = !state.loaded ? "분류를 불러오는 중입니다." : currentFolder?.depth === 3 ? "최대 깊이 3단계입니다." : "";
   const signature = JSON.stringify([state.folders, state.totalCount, state.unassignedCount,
@@ -5231,23 +5233,31 @@ function renderJobHistoryFolders() {
   }).join("")}${jobHistoryFolderTreeMarkup()}</ul>`;
 }
 
-/** 생성·이름 변경·부모 이동을 한 Dialog에 모으고 입력은 Polling과 독립적으로 유지합니다. */
-function openJobHistoryFolderEditor(folderIdentifier = null) {
-  if (jobSelectionIsBusy()) return;
+/** 생성·작업 화면의 선택 분류를 기준으로 편집창을 열고 입력은 Polling과 독립적으로 유지합니다. */
+function openJobHistoryFolderEditor(folderIdentifier = null, sourceView = "jobs") {
+  if (jobSelectionIsBusy() || !jobHistoryFolderState.loaded) return;
   const folder = jobHistoryFolderState.folders.find(item => item.folder_id === folderIdentifier);
   if (folderIdentifier && !folder) return;
-  const currentFolder = jobHistoryFolderState.folders.find(item => item.folder_id === applicationState.jobFolderId);
+  const selectedFolderIdentifier = sourceView === "generate" ? element("job-history-folder").value : applicationState.jobFolderId;
+  const currentFolder = jobHistoryFolderState.folders.find(item => item.folder_id === selectedFolderIdentifier);
   jobHistoryFolderState.editingFolderId = folderIdentifier;
+  jobHistoryFolderState.editorSourceView = sourceView;
+  jobHistoryFolderState.editorOpeningElement = document.activeElement;
+  jobHistoryFolderState.dialogRevision += 1;
   element("jobs-folder-menu").open = false;
   element("job-folder-editor-title").textContent = folder ? "작업 분류 이름·위치 변경" : "새 분류";
   element("job-folder-name").value = folder?.name || "";
   const descendants = jobHistoryFolderState.folders.filter(item => item.path_ids.includes(folderIdentifier));
   const subtreeHeight = folder ? Math.max(...descendants.map(item => item.depth - folder.depth + 1)) : 1;
   const parentOptions = jobHistoryFolderState.folders.filter(item =>
-    item.depth + subtreeHeight <= 3 && !item.path_ids.includes(folderIdentifier));
+    !item.managed_by_style && item.depth + subtreeHeight <= 3 && !item.path_ids.includes(folderIdentifier));
   element("job-folder-parent").innerHTML = '<option value="">최상위</option>' + parentOptions.map(item =>
     `<option value="${escapeHtml(item.folder_id)}">${escapeHtml(item.path)}</option>`).join("");
-  element("job-folder-parent").value = folder ? (folder.parent_id || "") : (currentFolder?.depth < 3 ? currentFolder.folder_id : "");
+  let parentIdentifier = folder?.parent_id || "";
+  if (!folder && currentFolder && !currentFolder.managed_by_style) {
+    parentIdentifier = currentFolder.depth < 3 ? currentFolder.folder_id : currentFolder.parent_id || "";
+  }
+  element("job-folder-parent").value = parentIdentifier;
   element("job-folder-editor-status").textContent = "";
   element("job-folder-editor").showModal();
   element("job-folder-name").focus();
@@ -5264,20 +5274,26 @@ function setJobHistoryFolderBusy(busy) {
   updateJobSelectionControls();
 }
 
-/** 저장한 분류를 다시 읽되 기존 생성 입력·선택·페이지는 그대로 유지합니다. */
+/** 생성 화면에서 만든 분류는 제출 대상으로 선택하고 나머지 입력과 작업 조회 조건을 유지합니다. */
 async function saveJobHistoryFolder(event) {
   event.preventDefault();
   if (jobSelectionIsBusy()) return;
   const folderIdentifier = jobHistoryFolderState.editingFolderId;
+  const sourceView = jobHistoryFolderState.editorSourceView;
+  const dialogRevision = jobHistoryFolderState.dialogRevision;
   setJobHistoryFolderBusy(true);
   element("job-folder-editor-status").textContent = "저장 중…";
   try {
-    await apiRequest(folderIdentifier ? `/api/job-folders/${encodeURIComponent(folderIdentifier)}` : "/api/job-folders", {
+    const savedFolder = await apiRequest(folderIdentifier ? `/api/job-folders/${encodeURIComponent(folderIdentifier)}` : "/api/job-folders", {
       method: folderIdentifier ? "PUT" : "POST",
       body: JSON.stringify({ name: element("job-folder-name").value, parent_id: element("job-folder-parent").value || null }),
     });
     applyJobHistoryFolders(await apiRequest("/api/job-folders"));
-    element("job-folder-editor").close();
+    if (!folderIdentifier && sourceView === "generate" && applicationState.currentView === "generate" &&
+        dialogRevision === jobHistoryFolderState.dialogRevision) {
+      element("job-history-folder").value = savedFolder.folder_id;
+    }
+    if (dialogRevision === jobHistoryFolderState.dialogRevision) element("job-folder-editor").close();
     showNotice(folderIdentifier ? "작업 분류를 변경했습니다." : "작업 분류를 만들었습니다.");
   } catch (error) {
     element("job-folder-editor-status").textContent = error.message;
@@ -5285,6 +5301,15 @@ async function saveJobHistoryFolder(event) {
     setJobHistoryFolderBusy(false);
     applicationState.jobsRenderSignature = null;
     await loadJobs();
+  }
+}
+
+/** 분류 편집창을 닫으면 원래 화면에서 연 버튼으로 Keyboard Focus를 돌립니다. */
+function restoreJobHistoryFolderEditorFocus() {
+  const openingElement = jobHistoryFolderState.editorOpeningElement;
+  if (!element("job-folder-editor").open && applicationState.currentView === jobHistoryFolderState.editorSourceView &&
+      openingElement?.isConnected && !openingElement.disabled) {
+    openingElement.focus({ preventScroll: true });
   }
 }
 
@@ -5381,6 +5406,8 @@ function bindJobHistoryFolderEvents() {
     renderJobHistoryFolders();
   });
   element("create-job-folder").addEventListener("click", () => openJobHistoryFolderEditor());
+  element("create-submission-job-folder").addEventListener("click", () => openJobHistoryFolderEditor(null, "generate"));
+  element("job-folder-editor").addEventListener("close", restoreJobHistoryFolderEditorFocus);
   element("edit-job-folder").addEventListener("click", () => openJobHistoryFolderEditor(applicationState.jobFolderId));
   element("delete-job-folder").addEventListener("click", () => runAction(deleteJobHistoryFolder));
   element("job-folder-editor-form").addEventListener("submit", event => {

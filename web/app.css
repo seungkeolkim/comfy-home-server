@@ -854,6 +854,14 @@ input[type="file"] {
   flex: 1;
   min-width: 0;
 }
+.submission-folder-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.submission-folder-heading > label { margin: 0; }
 .request-count-field {
   display: flex;
   flex-direction: column;
