@@ -13,7 +13,7 @@ from test_output_catalog import add_catalog_test_request, read_history_json
 
 
 def test_directory_navigation_creation_and_all_movement_modes_preserve_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """빈 폴더를 조회·생성하고 세 이동 방식과 루트 복귀 시 catalog 원본 이력을 보존합니다."""
+    """빈 폴더를 조회·생성하고 모든 이동 방식과 루트 복귀 시 catalog 원본 이력을 보존합니다."""
 
     application = create_processing_test_app(tmp_path, FakeComfyClient())
     server = application.state.home_server
@@ -55,6 +55,8 @@ def test_directory_navigation_creation_and_all_movement_modes_preserve_history(t
             ("/api/outputs/move-batch", "", {"output_ids": [output_id]}),
             ("/api/jobs/catalog-job/outputs/move", "empty/새 폴더", {}),
             ("/api/jobs/catalog-job/outputs/move", "", {}),
+            ("/api/jobs/outputs/move-batch", "empty/새 폴더", {"job_ids": ["catalog-job"]}),
+            ("/api/jobs/outputs/move-batch", "", {"job_ids": ["catalog-job"]}),
         ]:
             response = client.post(movement_endpoint, json={**movement_fields, "destination_folder": destination})
             assert response.status_code == 200, response.text

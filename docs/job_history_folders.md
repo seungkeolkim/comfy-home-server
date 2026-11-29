@@ -48,9 +48,12 @@
 | `PUT /api/job-folders/{folder_id}` | 이름·부모 변경 |
 | `DELETE /api/job-folders/{folder_id}` | 하위 삭제 및 미분류 이동 |
 | `POST /api/jobs/folder` | `job_ids`, nullable `folder_id`로 일괄 이동 |
-| `GET /api/jobs/selection-candidates` | 현재 범위의 전체 ID 및 삭제 가능한 ID |
+| `GET /api/jobs/selection-candidates` | 현재 범위의 전체 `job_ids`, 파일 이동 가능한 `movable_job_ids`, 삭제 가능한 `deletable_job_ids` |
+| `POST /api/jobs/outputs/move-batch` | `job_ids`, `destination_folder`로 선택한 종료 작업의 현재 결과물 일괄 이동 |
 | `GET /api/jobs` | `folder_id`, `search` 추가; `folder_id=unassigned`는 미분류 |
 | `POST /api/batches` | optional `folder_id`로 제출 시 소속 지정 |
+
+작업의 `선택 작업 파일 이동`은 결과물 폴더 탐색기로 목적지를 정하고 실제 파일과 Catalog의 현재 경로를 이동합니다. 작업 분류와 원래 결과 JSON은 보존합니다. 진행 중·스타일 구성 작업은 제외하며 삭제 보호된 종료 작업은 이동할 수 있습니다. 서버 응답의 `completed_job_ids`는 모든 파일 처리를 마친 작업이고, `job_failures`는 상태 변경·작업 삭제·파일 충돌 등으로 재시도할 작업입니다. `moved_count`·`skipped_count`와 파일별 `failures`도 함께 반환합니다. 일부 파일만 이동한 작업은 선택을 유지하며 다시 시도하면 이미 목적지에 있는 파일을 건너뜁니다.
 
 ## Rollback
 

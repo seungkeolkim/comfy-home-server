@@ -327,6 +327,22 @@ class BulkMoveInput(MoveDestinationInput):
         return list(dict.fromkeys(output_ids))
 
 
+class BulkJobOutputMoveInput(MoveDestinationInput):
+    """여러 작업의 현재 결과물을 같은 폴더로 이동할 작업 ID를 검증합니다."""
+
+    job_ids: list[str] = Field(min_length=1, max_length=10000)
+
+    @field_validator("job_ids")
+    @classmethod
+    def validate_job_identifiers(cls, job_identifiers: list[str]) -> list[str]:
+        """빈 작업 ID와 과도한 길이를 거부하고 중복 작업은 한 번만 처리합니다."""
+
+        for job_identifier in job_identifiers:
+            if not job_identifier.strip() or len(job_identifier) > 64:
+                raise ValueError("작업 ID는 1~64자로 입력해 주세요.")
+        return list(dict.fromkeys(job_identifiers))
+
+
 class LoraProfileInput(BaseModel):
     """Workflow별 LoRA 기본 강도 설정입니다."""
 
@@ -563,8 +579,8 @@ def move_managed_output(
     return {"path": destination_relative_path, "moved": file_was_moved}
 
 
-def move_recorded_outputs(server: HomeServer, output_ids: list[int], destination_folder: str) -> dict[str, Any]:
-    """결과물별로 현재 경로에서 이동하고 충돌·누락 등 일부 실패를 성공한 이동과 구분합니다."""
+def validate_output_move_destination(server: HomeServer, destination_folder: str) -> None:
+    """파일 이동을 시작하기 전에 목적지의 관리 폴더 경계와 접근 가능 여부를 검사합니다."""
 
     try:
         resolve_output_directory(server.config.managed_output_directory, destination_folder, must_exist=False)
@@ -572,6 +588,12 @@ def move_recorded_outputs(server: HomeServer, output_ids: list[int], destination
         raise HTTPException(422, str(exception)) from exception
     except OSError as exception:
         raise HTTPException(409, "목적지 폴더에 접근할 수 없습니다.") from exception
+
+
+def move_recorded_outputs(server: HomeServer, output_ids: list[int], destination_folder: str) -> dict[str, Any]:
+    """결과물별로 현재 경로에서 이동하고 충돌·누락 등 일부 실패를 성공한 이동과 구분합니다."""
+
+    validate_output_move_destination(server, destination_folder)
     if server.output_catalog.contains_style_outputs(output_ids):
         raise HTTPException(422, "스타일 구성 이미지가 포함된 일괄 이동은 수행할 수 없습니다.")
     moved_output_ids = []
@@ -595,6 +617,44 @@ def move_recorded_outputs(server: HomeServer, output_ids: list[int], destination
     return {
         "moved_count": len(moved_output_ids), "skipped_count": len(skipped_output_ids),
         "moved_output_ids": moved_output_ids, "skipped_output_ids": skipped_output_ids, "failures": failures,
+    }
+
+
+def move_recorded_job_outputs(server: HomeServer, job_identifiers: list[str], destination_folder: str) -> dict[str, Any]:
+    """종료된 작업별 결과물을 이동하고 재시도할 작업과 파일 실패를 함께 반환합니다."""
+
+    validate_output_move_destination(server, destination_folder)
+    moved_output_ids = []
+    skipped_output_ids = []
+    completed_job_ids = []
+    job_failures = []
+    output_failures = []
+    for job_identifier in job_identifiers:
+        try:
+            output_identifiers = server.output_catalog.list_job_output_ids_for_move(job_identifier)
+            movement = move_recorded_outputs(server, output_identifiers, destination_folder)
+        except (LookupError, ValueError) as exception:
+            job_failures.append({"job_id": job_identifier, "detail": str(exception)})
+            continue
+        except HTTPException as exception:
+            job_failures.append({"job_id": job_identifier, "detail": exception.detail})
+            continue
+        except sqlite3.Error:
+            LOGGER.exception("작업 결과물 이동 DB 조회 실패: job_id=%s", job_identifier)
+            job_failures.append({"job_id": job_identifier, "detail": "작업의 결과물을 DB에서 읽지 못했습니다."})
+            continue
+        moved_output_ids.extend(movement["moved_output_ids"])
+        skipped_output_ids.extend(movement["skipped_output_ids"])
+        if movement["failures"]:
+            job_failures.append({"job_id": job_identifier, "detail": movement["failures"][0]["detail"]})
+            for output_failure in movement["failures"]:
+                output_failures.append({**output_failure, "job_id": job_identifier})
+        else:
+            completed_job_ids.append(job_identifier)
+    return {
+        "moved_count": len(moved_output_ids), "skipped_count": len(skipped_output_ids),
+        "moved_output_ids": moved_output_ids, "skipped_output_ids": skipped_output_ids,
+        "completed_job_ids": completed_job_ids, "job_failures": job_failures, "failures": output_failures,
     }
 
 
@@ -1552,6 +1612,12 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         server.cancellation_wakeup.set()
         LOGGER.info("작업 취소 접수: job_id=%s requested_count=%s", job_id, requested_count)
         return {"status": "cancelling", "requested_count": requested_count}
+
+    @app.post("/api/jobs/outputs/move-batch")
+    def move_selected_job_outputs(payload: BulkJobOutputMoveInput):
+        """선택한 여러 작업의 결과물을 한 폴더로 이동하고 일부 실패는 작업별로 알립니다."""
+
+        return JSONResponse(move_recorded_job_outputs(server, payload.job_ids, payload.destination_folder))
 
     @app.post("/api/jobs/{job_id}/outputs/move")
     def move_job_outputs(job_id: str, payload: MoveDestinationInput):

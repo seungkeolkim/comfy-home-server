@@ -38,6 +38,85 @@ async function navigateHistoryFolder(page, identifier) {
   await page.waitForFunction(folderIdentifier => applicationState.jobFolderId === folderIdentifier && !applicationState.jobsLoading, identifier);
 }
 
+/** 선택한 12개 작업의 파일 이동 취소·부분 실패·보호·잠금·재시도를 실제 API로 검증합니다. */
+async function verifySelectedJobOutputMovement(page, baseUrl, runtimeDirectory, width) {
+  const destinationDirectory = path.join(runtimeDirectory, "outputs", "archive");
+  filesystem.mkdirSync(destinationDirectory);
+  const collisionPath = path.join(destinationDirectory, "folder-job-11-0.png");
+  filesystem.writeFileSync(collisionPath, "keep destination");
+  await page.request.patch(`${baseUrl}/api/jobs/folder-job-11/protection`, { data: { deletion_protected: true } });
+  await page.evaluate(() => loadJobs());
+  assert.equal(await page.locator("#move-selected-job-outputs").textContent(), "선택 작업 파일 이동 (12)");
+  const movementRequests = [];
+  let releaseMovementRequest;
+  let rejectNextMovement = false;
+  const movementRequestGate = new Promise(resolve => { releaseMovementRequest = resolve; });
+
+  /** 첫 이동은 응답을 지연하고 이후 요청은 실패 응답 또는 실제 서버로 전달합니다. */
+  async function handleMovementRequest(route) {
+    movementRequests.push(route.request().postDataJSON());
+    await movementRequestGate;
+    if (rejectNextMovement) {
+      rejectNextMovement = false;
+      await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: "이동 요청 실패 검증" }) });
+    } else await route.continue();
+  }
+
+  await page.route("**/api/jobs/outputs/move-batch", handleMovementRequest);
+  try {
+    await page.locator("#move-selected-job-outputs").click();
+    await page.locator('[data-folder-path="archive"]').click();
+    await page.locator("#folder-picker-confirm").waitFor({ state: "visible" });
+    await page.locator("#folder-picker-cancel").click();
+    assert.equal(movementRequests.length, 0);
+    assert.equal(await page.evaluate(() => applicationState.selectedJobIds.size), 12);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "move-selected-job-outputs");
+    await page.locator("#move-selected-job-outputs").click();
+    await page.locator('[data-folder-path="archive"]').click();
+    const firstMovementRequest = page.waitForRequest(request => request.url().endsWith("/api/jobs/outputs/move-batch"));
+    await page.locator("#folder-picker-confirm").click();
+    await firstMovementRequest;
+    await page.waitForFunction(() => applicationState.movingSelectedJobOutputs);
+    assert.equal(await page.locator("#toggle-job-selection").isDisabled(), true);
+    assert.equal(await page.locator("#delete-selected-job-history").isDisabled(), true);
+    assert.equal(await page.locator("#move-selected-job-folder").isDisabled(), true);
+    assert.equal(await page.locator("#jobs-pagination").getAttribute("inert"), "");
+    await page.evaluate(() => moveSelectedJobOutputs());
+    assert.equal(movementRequests.length, 1);
+    assert.equal(movementRequests[0].job_ids.length, 12);
+    assert.equal(movementRequests[0].job_ids.includes("folder-job-11"), true);
+    releaseMovementRequest();
+    await page.waitForFunction(() => !applicationState.movingSelectedJobOutputs && !applicationState.jobsLoading && applicationState.selectedJobIds.size === 1);
+    assert.deepEqual(await page.evaluate(() => [...applicationState.selectedJobIds]), ["folder-job-11"]);
+    assert.equal(filesystem.readFileSync(collisionPath, "utf8"), "keep destination");
+    assert.match(await page.locator("#notice").textContent(), /작업 1개 실패/);
+    assert.equal((await (await page.request.get(`${baseUrl}/api/jobs/folder-job-11`)).json()).deletion_protected, true);
+    await page.screenshot({ path: path.join(artifactDirectory, `job-files-partial-${width}.png`) });
+    rejectNextMovement = true;
+    await page.locator("#move-selected-job-outputs").click();
+    await page.locator("#folder-picker-confirm").click();
+    await page.waitForFunction(() => !applicationState.movingSelectedJobOutputs && document.getElementById("notice").textContent.includes("이동 요청 실패 검증"));
+    assert.equal(await page.evaluate(() => applicationState.selectedJobIds.size), 1);
+    assert.equal(await page.locator("#move-selected-job-outputs").isEnabled(), true);
+    await page.locator("#move-selected-job-outputs").click();
+    await page.locator("#folder-picker-name").fill("일괄 이동 재시도");
+    await page.locator("#folder-picker-create").click();
+    await page.waitForFunction(() => outputFolderPickerState.path === "일괄 이동 재시도" && outputFolderPickerState.loaded && !outputFolderPickerState.loading);
+    await page.locator("#folder-picker-confirm").click();
+    await page.waitForFunction(() => !applicationState.movingSelectedJobOutputs && !applicationState.jobsLoading && applicationState.selectedJobIds.size === 0);
+    assert.deepEqual(movementRequests.at(-1), { job_ids: ["folder-job-11"], destination_folder: "일괄 이동 재시도" });
+    const retriedOutputs = await (await page.request.get(`${baseUrl}/api/outputs?job_id=folder-job-11`)).json();
+    assert.equal(retriedOutputs.total, 4);
+    assert.equal(retriedOutputs.files.every(output => output.path.startsWith("일괄 이동 재시도/")), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.locator("#select-every-job").click();
+    await page.waitForFunction(() => applicationState.selectedJobIds.size === 12);
+  } finally {
+    releaseMovementRequest();
+    await page.unroute("**/api/jobs/outputs/move-batch", handleMovementRequest);
+  }
+}
+
 /** 같은 실제 시나리오를 Desktop·Mobile에서 반복하고 결과 화면을 남깁니다. */
 async function verifyJobHistoryFolders(browser, width) {
   const runtimeDirectory = filesystem.mkdtempSync(path.join(artifactDirectory, `job-folders-${width}-`));
@@ -107,6 +186,7 @@ async function verifyJobHistoryFolders(browser, width) {
     await page.locator("#toggle-job-selection").click();
     await page.locator("#select-every-job").click();
     await page.waitForFunction(() => applicationState.selectedJobIds.size === 12);
+    await verifySelectedJobOutputMovement(page, baseUrl, runtimeDirectory, width);
     await page.locator("#move-selected-job-folder").click();
     await page.locator("#job-folder-move-dialog").waitFor({ state: "visible" });
     await page.locator(`#job-folder-move-tree input[value="${background.folder_id}"]`).check();
@@ -117,6 +197,12 @@ async function verifyJobHistoryFolders(browser, width) {
     await navigateHistoryFolder(page, root.folder_id);
     await page.locator('[data-select-job="running-job"]').check();
     assert.equal(await page.locator("#delete-selected-job-history").isDisabled(), true);
+    assert.equal(await page.locator("#move-selected-job-outputs").isDisabled(), true);
+    await page.locator('[data-select-job="folder-job-21"]').check();
+    await page.locator("#move-selected-job-outputs").click();
+    assert.match(await page.locator("#folder-picker-description").textContent(), /작업 1개.*진행 중·스타일 작업 1개는 제외/);
+    await page.locator("#folder-picker-cancel").click();
+    await page.locator('[data-select-job="folder-job-21"]').uncheck();
     assert.equal(await page.locator("#move-selected-job-folder").isEnabled(), true);
     await page.locator("#move-selected-job-folder").click();
     await page.locator("#job-folder-move-dialog").waitFor({ state: "visible" });
@@ -192,7 +278,7 @@ async function main() {
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "msedge", headless: true });
   try {
     for (const width of [1280, 390]) await verifyJobHistoryFolders(browser, width);
-    process.stdout.write("Passed: 3-level folders, search/pagination/history, thumbnail previews, bulk/running/protected moves, create/rename/reparent, recursive deletion and external deletion recovery on desktop/mobile.\n");
+    process.stdout.write("Passed: job folders, bulk file movement, cancellation, busy state, partial failures, retry, protection, filters and desktop/mobile layouts.\n");
   } finally { await browser.close(); }
 }
 

@@ -111,6 +111,9 @@ def test_folder_search_and_selection_share_scope(tmp_path: Path, summary: bool) 
         assert client.get("/api/jobs", params={"folder_id": "missing"}).status_code == 404
         candidates = client.get("/api/jobs/selection-candidates", params=parameters).json()
         assert len(candidates["job_ids"]) == 12
+        assert len(candidates["movable_job_ids"]) == 11
+        assert "job-0" not in candidates["movable_job_ids"]
+        assert "job-1" in candidates["movable_job_ids"]
         assert len(candidates["deletable_job_ids"]) == 10
         assert "job-0" not in candidates["deletable_job_ids"]
         assert "job-1" not in candidates["deletable_job_ids"]

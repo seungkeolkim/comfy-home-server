@@ -601,8 +601,11 @@ class OutputCatalog:
         """생성이 끝난 작업에서 삭제되지 않고 현재 사용 가능한 결과물 ID를 조회합니다."""
 
         with self._connect() as connection:
-            if connection.execute("SELECT 1 FROM jobs WHERE job_id=?", (job_id,)).fetchone() is None:
+            job_row = connection.execute("SELECT origin FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            if job_row is None:
                 raise LookupError("작업을 찾을 수 없습니다.")
+            if job_row["origin"] == "style":
+                raise ValueError("스타일 구성 작업의 결과물은 이동할 수 없습니다.")
             active_request = connection.execute(
                 "SELECT 1 FROM job_requests WHERE job_id=? "
                 "AND status IN ('submitting','pending','running','cancelling') LIMIT 1", (job_id,),

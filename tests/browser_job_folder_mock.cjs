@@ -23,8 +23,12 @@ async function handleJobFolderReadRequest(route, jobs = []) {
   } else if (requestUrl.pathname === "/api/jobs/selection-candidates") {
     const jobIdentifier = requestUrl.searchParams.get("job_id");
     const matchingJobs = jobs.filter(job => !jobIdentifier || job.job_id === jobIdentifier);
+    const movableJobs = matchingJobs.filter(job => job.origin !== "style" &&
+      !["submitting", "pending", "running", "cancelling"].some(status =>
+        job.status_counts?.[status] || job.requests?.some(request => request.status === status)));
     response = {
       job_ids: matchingJobs.map(job => job.job_id),
+      movable_job_ids: movableJobs.map(job => job.job_id),
       deletable_job_ids: matchingJobs.filter(job => !job.deletion_protected &&
         !["submitting", "pending", "running", "cancelling"].some(status =>
           job.status_counts?.[status] || job.requests?.some(request => request.status === status)))

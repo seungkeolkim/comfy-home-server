@@ -862,7 +862,7 @@ class Database:
         }
 
     def list_job_selection_candidates(self, job_id: str = "", folder_id: str = "", search: str = "", include_style: bool = False) -> dict[str, list[str]]:
-        """이동 가능한 전체 작업과 삭제 가능한 작업을 같은 조회 범위에서 구분합니다."""
+        """같은 조회 범위에서 전체 작업·파일 이동 후보·삭제 후보를 구분합니다."""
 
         with self._connect() as connection:
             connection.execute("BEGIN")
@@ -875,6 +875,7 @@ class Database:
             ).fetchall()
         return {
             "job_ids": [row["job_id"] for row in job_rows],
+            "movable_job_ids": [row["job_id"] for row in job_rows if row["origin"] != "style" and not row["is_active"]],
             "deletable_job_ids": [row["job_id"] for row in job_rows if row["origin"] != "style" and not row["deletion_protected"] and not row["is_active"]],
         }
 

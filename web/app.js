@@ -118,6 +118,7 @@ const applicationState = {
   movingOutputPath: null,
   movingSelectedOutputs: false,
   movingJobId: null,
+  movingSelectedJobOutputs: false,
   jobsPage: 1,
   jobFilterId: null,
   jobFolderId: "",
@@ -141,6 +142,7 @@ const applicationState = {
   expandedJobPromptIds: new Set(),
   expandedRequestPromptIds: new Set(),
   deletableJobIds: new Set(),
+  movableJobIds: new Set(),
   selectingEveryJob: false,
   updatingJobProtectionId: null,
   updatingJobDescriptionId: null,
@@ -2855,13 +2857,14 @@ function toggleSelectionFromCardClick(event, cardSelector, checkboxSelector, pre
   }
 }
 
-/** 선택·삭제·보호 설정을 변경 중인지 확인합니다. */
+/** 선택·삭제·파일 이동·보호 설정을 변경 중인지 확인합니다. */
 function jobSelectionIsBusy() {
   return jobHistoryFolderState.busy || outputFolderPickerState.resolveSelection !== null || applicationState.deletingSelectedJobs || applicationState.selectingEveryJob ||
-    applicationState.updatingJobProtectionId !== null || applicationState.updatingJobDescriptionId !== null || applicationState.movingJobId !== null;
+    applicationState.updatingJobProtectionId !== null || applicationState.updatingJobDescriptionId !== null ||
+    applicationState.movingJobId !== null || applicationState.movingSelectedJobOutputs;
 }
 
-/** 선택 모드, 선택 건수와 삭제 처리 상태에 맞춰 일괄 조작 버튼을 갱신합니다. */
+/** 선택 모드와 이동·삭제 가능한 작업 수에 맞춰 일괄 조작 버튼을 갱신합니다. */
 function updateJobSelectionControls() {
   const selectionMode = applicationState.jobSelectionMode;
   const deletingJobs = applicationState.deletingSelectedJobs;
@@ -2882,9 +2885,13 @@ function updateJobSelectionControls() {
   element("select-every-job").textContent = applicationState.selectingEveryJob
     ? "작업 조회 중…" : everyJobSelected ? "범위 전체 선택 해제" : "현재 범위 전체 선택";
   element("select-every-job").disabled = selectionIsBusy || applicationState.selectableJobIds.size === 0;
-  element("selected-job-count").textContent = deletingJobs ? "삭제 중…" : `${selectedCount}개 선택`;
+  element("selected-job-count").textContent = deletingJobs ? "삭제 중…"
+    : applicationState.movingSelectedJobOutputs ? "파일 이동 중…" : `${selectedCount}개 선택`;
   const deletableSelectedCount = [...applicationState.selectedJobIds].filter(identifier => applicationState.deletableJobIds.has(identifier)).length;
+  const movableSelectedCount = [...applicationState.selectedJobIds].filter(identifier => applicationState.movableJobIds.has(identifier)).length;
   element("move-selected-job-folder").disabled = selectionIsBusy || selectedCount === 0;
+  element("move-selected-job-outputs").disabled = selectionIsBusy || outputSelectionIsBusy() || movableSelectedCount === 0;
+  element("move-selected-job-outputs").textContent = `선택 작업 파일 이동 (${movableSelectedCount})`;
   element("delete-selected-job-history").disabled = selectionIsBusy || deletableSelectedCount === 0;
   element("delete-selected-job-outputs").disabled = selectionIsBusy || deletableSelectedCount === 0;
   element("delete-selected-job-history").textContent = `이력만 삭제 (${deletableSelectedCount})`;
@@ -2940,6 +2947,7 @@ async function toggleEveryJobSelection() {
     if (!applicationState.jobSelectionMode || selectionScope !== currentJobHistoryScope()) return;
     applicationState.selectableJobIds = new Set(candidates.job_ids);
     applicationState.deletableJobIds = new Set(candidates.deletable_job_ids);
+    applicationState.movableJobIds = new Set(candidates.movable_job_ids || []);
     applicationState.selectedJobIds = new Set(candidates.job_ids);
   } finally {
     applicationState.selectingEveryJob = false;
@@ -3451,7 +3459,8 @@ function submitJobPageJump(event) {
 
 /** 앱이 제출한 상위 작업과 하위 요청의 최신 상태를 표시합니다. */
 async function loadJobs({ refreshAfterCurrentRequest = true } = {}) {
-  if (element("application").classList.contains("hidden") || applicationState.deletingSelectedJobs || applicationState.selectingEveryJob || applicationState.movingJobId !== null) return;
+  if (element("application").classList.contains("hidden") || applicationState.deletingSelectedJobs || applicationState.selectingEveryJob ||
+      applicationState.movingJobId !== null || applicationState.movingSelectedJobOutputs) return;
   if (applicationState.jobsLoadPromise) {
     if (refreshAfterCurrentRequest) applicationState.jobsReloadRequested = true;
     return applicationState.jobsLoadPromise;
@@ -3522,6 +3531,7 @@ async function refreshJobPages() {
       }
       applicationState.selectableJobIds = new Set(candidates?.job_ids || []);
       applicationState.deletableJobIds = new Set(candidates?.deletable_job_ids || []);
+      applicationState.movableJobIds = new Set(candidates?.movable_job_ids || []);
       for (const selectedJobId of applicationState.selectedJobIds) {
         if (!applicationState.selectableJobIds.has(selectedJobId)) applicationState.selectedJobIds.delete(selectedJobId);
       }
@@ -3532,7 +3542,8 @@ async function refreshJobPages() {
         renderJobsList();
       }
       updateJobElapsedTimeLabels();
-    } while (applicationState.jobsReloadRequested && !applicationState.deletingSelectedJobs && !applicationState.selectingEveryJob);
+    } while (applicationState.jobsReloadRequested && !applicationState.deletingSelectedJobs && !applicationState.selectingEveryJob &&
+      applicationState.movingJobId === null && !applicationState.movingSelectedJobOutputs);
   } catch (error) {
     if (loadRevision === applicationState.jobsLoadRevision) {
       applicationState.jobsLoadError = error.message;
@@ -3546,7 +3557,8 @@ async function refreshJobPages() {
       ? "조회에 실패했습니다. 자동 재시도 중이며 마지막 목록을 유지합니다." : "";
     if (!applicationState.jobsLoadedOnce) renderJobsList();
   }
-  if (applicationState.jobsReloadRequested && !applicationState.deletingSelectedJobs && !applicationState.selectingEveryJob) {
+  if (applicationState.jobsReloadRequested && !applicationState.deletingSelectedJobs && !applicationState.selectingEveryJob &&
+      applicationState.movingJobId === null && !applicationState.movingSelectedJobOutputs) {
     return loadJobs();
   }
 }
@@ -3753,7 +3765,7 @@ function canDeleteOutput(outputFile) {
 function outputSelectionIsBusy() {
   return outputFolderPickerState.resolveSelection !== null || applicationState.selectingEveryOutput || applicationState.deletingSelectedOutputs ||
     applicationState.deletingOutputId !== null || applicationState.movingOutputPath !== null ||
-    applicationState.movingSelectedOutputs || applicationState.movingJobId !== null;
+    applicationState.movingSelectedOutputs || applicationState.movingJobId !== null || applicationState.movingSelectedJobOutputs;
 }
 
 /** 현재 페이지와 전체 선택 상태에 맞춰 이동·삭제 조작부를 갱신합니다. */
@@ -4395,6 +4407,46 @@ async function moveSelectedOutputs() {
   }
 }
 
+/** 여러 페이지에서 선택한 종료 작업의 파일을 함께 이동하고 실패한 작업은 선택을 유지합니다. */
+async function moveSelectedJobOutputs() {
+  if (!applicationState.jobSelectionMode || jobSelectionIsBusy() || outputSelectionIsBusy()) return;
+  const jobIdentifiers = [...applicationState.selectedJobIds].filter(identifier => applicationState.movableJobIds.has(identifier));
+  if (jobIdentifiers.length === 0) return;
+  const excludedJobCount = applicationState.selectedJobIds.size - jobIdentifiers.length;
+  const selectionScope = currentJobHistoryScope();
+  const exclusionDescription = excludedJobCount ? ` 진행 중·스타일 작업 ${excludedJobCount}개는 제외합니다.` : "";
+  const destinationFolder = await chooseOutputFolder(
+    `선택한 작업 ${jobIdentifiers.length}개의 결과물 전체를 이동할 위치를 선택해 주세요.${exclusionDescription}`,
+  );
+  if (destinationFolder === null || !applicationState.jobSelectionMode || selectionScope !== currentJobHistoryScope()) return;
+  applicationState.movingSelectedJobOutputs = true;
+  applicationState.jobsLoadRevision += 1;
+  applicationState.outputsLoadRevision += 1;
+  renderJobsList();
+  renderOutputsList();
+  try {
+    const movement = await apiRequest("/api/jobs/outputs/move-batch", {
+      method: "POST", body: JSON.stringify({ job_ids: jobIdentifiers, destination_folder: destinationFolder }),
+    });
+    for (const jobIdentifier of movement.completed_job_ids) {
+      applicationState.selectedJobIds.delete(jobIdentifier);
+    }
+    const summary = `작업 ${movement.completed_job_ids.length}개 이동 완료 · 결과물 ${movement.moved_count}개 이동 · 같은 폴더 ${movement.skipped_count}개`;
+    const failureSummary = movement.job_failures.length
+      ? ` · 작업 ${movement.job_failures.length}개 실패 · ${movement.job_failures[0].detail}` : "";
+    const exclusionSummary = excludedJobCount ? ` · 진행 중·스타일 작업 ${excludedJobCount}개 제외` : "";
+    showNotice(`${summary}${failureSummary}${exclusionSummary}`, movement.job_failures.length > 0);
+  } finally {
+    applicationState.movingSelectedJobOutputs = false;
+    applicationState.jobsRenderSignature = null;
+    applicationState.outputsRenderSignature = null;
+    await loadJobs();
+    renderJobsList();
+    if (applicationState.currentView === "outputs") await loadOutputs();
+    renderOutputsList();
+  }
+}
+
 /** 생성이 끝난 작업에 연결된 결과물 전체를 현재 위치에서 한 폴더로 이동합니다. */
 async function moveJobOutputs(jobIdentifier) {
   if (jobSelectionIsBusy() || outputSelectionIsBusy()) return;
@@ -4869,6 +4921,7 @@ function bindEvents() {
   });
   element("select-all-jobs").addEventListener("click", toggleAllJobSelections);
   element("select-every-job").addEventListener("click", () => runAction(toggleEveryJobSelection));
+  element("move-selected-job-outputs").addEventListener("click", () => runAction(moveSelectedJobOutputs));
   element("delete-selected-job-history").addEventListener("click", () =>
     runAction(() => deleteSelectedJobHistory(false)),
   );

@@ -159,3 +159,152 @@ def test_movement_validates_job_status_destination_ids_and_stale_paths(tmp_path:
             server.output_catalog.move_file("image.png", "sorted/image.png", reject_unexpected_movement, expected_output_id=output_id + 1)
         assert image_path.is_file()
         assert server.output_catalog.get_output_path_for_move(output_id) == "image.png"
+
+
+def test_selected_jobs_move_all_outputs_and_preserve_history(tmp_path: Path) -> None:
+    """여러 페이지의 작업·영상·보호 파일을 현재 경로에서 옮기고 이력과 분류를 유지합니다."""
+
+    application = create_processing_test_app(tmp_path, FakeComfyClient())
+    server = application.state.home_server
+    output_root = server.config.managed_output_directory
+    folder_identifier = server.database.job_folders.save_folder("작업 분류 유지", None)
+    job_identifiers = []
+    for job_number in range(12):
+        job_identifier = f"selected-job-{job_number}"
+        job_identifiers.append(job_identifier)
+        request_identifier = add_catalog_test_request(server.database, job_identifier)
+        relative_paths = [f"original/{job_identifier}-{image_number}.png" for image_number in range(6)]
+        relative_paths.append(f"original/{job_identifier}.mp4")
+        for relative_path in relative_paths:
+            output_path = output_root / relative_path
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(relative_path.encode())
+        server.database.complete_request(request_identifier, relative_paths)
+    server.database.set_job_deletion_protection(job_identifiers[0], True)
+    server.database.job_folders.move_jobs(job_identifiers, folder_identifier)
+    outside_request_identifier = add_catalog_test_request(server.database, "outside-job")
+    (output_root / "outside.png").write_bytes(b"unselected output")
+    server.database.complete_request(outside_request_identifier, ["outside.png"])
+    original_history = read_history_json(server.database.database_path)
+    payload = {"job_ids": [*job_identifiers, job_identifiers[0]], "destination_folder": "archive"}
+    with TestClient(application) as client:
+        assert client.post("/api/jobs/outputs/move-batch", json=payload).status_code == 401
+        client.post("/api/login", json={"password": "test"})
+        assert client.post("/api/outputs/move", json={
+            "source": "original/selected-job-0-0.png", "destination_folder": "previous-move",
+        }).status_code == 200
+        response = client.post("/api/jobs/outputs/move-batch", json=payload)
+        assert response.status_code == 200
+        movement = response.json()
+        assert movement["completed_job_ids"] == job_identifiers
+        assert movement["moved_count"] == 84
+        assert movement["skipped_count"] == 0
+        assert movement["job_failures"] == []
+        assert movement["failures"] == []
+        for job_identifier in job_identifiers:
+            listing = client.get("/api/outputs", params={"job_id": job_identifier}).json()
+            assert listing["total"] == 7
+            assert all(output["path"].startswith("archive/") for output in listing["files"])
+            assert server.database.get_job(job_identifier)["folder_id"] == folder_identifier
+        assert not (output_root / "previous-move/selected-job-0-0.png").exists()
+        assert (output_root / "archive/selected-job-0-0.png").read_bytes() == b"original/selected-job-0-0.png"
+        assert (output_root / "outside.png").read_bytes() == b"unselected output"
+        assert server.database.get_job(job_identifiers[0])["deletion_protected"]
+        repeated_movement = client.post("/api/jobs/outputs/move-batch", json=payload).json()
+        assert repeated_movement["moved_count"] == 0
+        assert repeated_movement["skipped_count"] == 84
+        assert repeated_movement["completed_job_ids"] == job_identifiers
+        assert read_history_json(server.database.database_path) == original_history
+    with sqlite3.connect(server.database.database_path) as connection:
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_selected_job_movement_reports_failures_and_retries_remaining_files(tmp_path: Path) -> None:
+    """충돌·누락·활성·삭제된 작업은 따로 알리고 성공한 이동과 보호 파일을 보존합니다."""
+
+    application = create_processing_test_app(tmp_path, FakeComfyClient())
+    server = application.state.home_server
+    output_root = server.config.managed_output_directory
+    for job_identifier, relative_paths in {
+        "successful-job": ["original/successful.png"],
+        "partial-job": ["original/good.png", "original/collision.png", "original/missing.png", "original/deleted.png"],
+        "empty-job": [],
+        "style-job": ["original/style.png"],
+    }.items():
+        request_identifier = add_catalog_test_request(server.database, job_identifier)
+        for relative_path in relative_paths:
+            output_path = output_root / relative_path
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(relative_path.encode())
+        server.database.complete_request(request_identifier, relative_paths)
+    server.database.set_job_deletion_protection("partial-job", True)
+    (output_root / "original/missing.png").unlink()
+    destination_directory = output_root / "archive"
+    destination_directory.mkdir()
+    collision_path = destination_directory / "collision.png"
+    collision_path.write_bytes(b"preserve destination")
+    active_job_identifiers = []
+    for request_status in ["submitting", "pending", "running", "cancelling"]:
+        job_identifier = f"{request_status}-job"
+        active_job_identifiers.append(job_identifier)
+        request_identifier = add_catalog_test_request(server.database, job_identifier)
+        server.database.update_request(request_identifier, request_status)
+    with sqlite3.connect(server.database.database_path) as connection:
+        connection.execute("UPDATE jobs SET origin='style' WHERE job_id='style-job'")
+        connection.execute("UPDATE output_files SET is_deleted=1,is_available=0 WHERE relative_path='original/deleted.png'")
+    with TestClient(application) as client:
+        client.post("/api/login", json={"password": "test"})
+        candidates = client.get("/api/jobs/selection-candidates", params={"include_style": True}).json()
+        assert "partial-job" in candidates["movable_job_ids"]
+        assert "partial-job" not in candidates["deletable_job_ids"]
+        assert "style-job" not in candidates["movable_job_ids"]
+        assert not set(active_job_identifiers).intersection(candidates["movable_job_ids"])
+        job_identifiers = ["successful-job", "partial-job", *active_job_identifiers, "missing-job", "style-job", "empty-job"]
+        movement = client.post("/api/jobs/outputs/move-batch", json={
+            "job_ids": job_identifiers, "destination_folder": "archive",
+        }).json()
+        assert movement["completed_job_ids"] == ["successful-job", "empty-job"]
+        assert movement["moved_count"] == 2
+        assert {failure["job_id"] for failure in movement["job_failures"]} == {
+            "partial-job", *active_job_identifiers, "missing-job", "style-job",
+        }
+        assert len(movement["failures"]) == 2
+        assert all(failure["job_id"] == "partial-job" for failure in movement["failures"])
+        assert collision_path.read_bytes() == b"preserve destination"
+        assert (output_root / "original/collision.png").read_bytes() == b"original/collision.png"
+        assert (output_root / "original/style.png").is_file()
+        assert (output_root / "original/deleted.png").is_file()
+        assert (output_root / "archive/good.png").is_file()
+        collision_path.unlink()
+        (output_root / "original/missing.png").write_bytes(b"restored file")
+        retry = client.post("/api/jobs/outputs/move-batch", json={
+            "job_ids": ["partial-job"], "destination_folder": "archive",
+        }).json()
+        assert retry["completed_job_ids"] == ["partial-job"]
+        assert retry["moved_count"] == 2
+        assert retry["skipped_count"] == 1
+        assert retry["job_failures"] == []
+        assert retry["failures"] == []
+        assert server.database.get_job("partial-job")["deletion_protected"]
+
+
+def test_selected_job_movement_rejects_invalid_input_before_moving_files(tmp_path: Path) -> None:
+    """잘못된 ID 목록과 관리 폴더 밖 목적지는 첫 파일 이동 전에 거부합니다."""
+
+    application = create_processing_test_app(tmp_path, FakeComfyClient())
+    server = application.state.home_server
+    request_identifier = add_catalog_test_request(server.database)
+    output_path = server.config.managed_output_directory / "preserved.png"
+    output_path.write_bytes(b"preserved")
+    server.database.complete_request(request_identifier, ["preserved.png"])
+    with TestClient(application) as client:
+        client.post("/api/login", json={"password": "test"})
+        for invalid_identifiers in [[], [""], ["  "], ["x" * 65], ["catalog-job"] * 10001]:
+            assert client.post("/api/jobs/outputs/move-batch", json={
+                "job_ids": invalid_identifiers, "destination_folder": "archive",
+            }).status_code == 422
+        assert client.post("/api/jobs/outputs/move-batch", json={
+            "job_ids": ["catalog-job"], "destination_folder": "../outside",
+        }).status_code == 422
+        assert output_path.read_bytes() == b"preserved"
+        assert not (server.config.managed_output_directory / "archive").exists()
