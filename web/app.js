@@ -1032,16 +1032,12 @@ function updateWorkflowOptions() {
   element("minimax-input-fields").classList.toggle("hidden", isAnima);
   element("minimax-submit-summary").classList.toggle("hidden", isAnima);
   element("generate-count-field").classList.toggle("hidden", !isAnima);
-  element("generate-count-hint").classList.toggle("hidden", !isAnima);
   element("generate-count").disabled = !isAnima;
   element("lora-step").textContent = "03";
   element("workflow-options-step").textContent = "04";
   element("generate-tag-description").textContent = isAnima
     ? "Prompt·Negative Prompt의 [TAG]와 선택한 항목의 하위 [TAG]를 가진 그룹을 표시합니다. 같은 참조 태그의 선택 항목은 함께 추첨됩니다."
     : "Prompt의 [TAG]와 선택한 항목의 하위 [TAG]를 가진 그룹을 표시합니다. 이미지마다 독립 추첨하고 같은 참조 태그의 선택 항목은 함께 추첨됩니다.";
-  element("preview-hint").textContent = isAnima
-    ? "미리보기는 선택한 항목을 조합하고 Impact wildcard를 확정한 예시입니다."
-    : "미리보기는 이미지별 태그 추첨 예시입니다. 실제 제출할 때 다시 추첨하며 wildcard 문법은 그대로 유지합니다.";
   renderLoraPresetList();
   renderSelectedLoras();
   renderLoraFileOptions();
@@ -1051,7 +1047,6 @@ function updateWorkflowOptions() {
   if (requestFavoriteState.restoration) {
     element("generate-tag-fields").classList.add("hidden");
     element("generate-count").disabled = true;
-    element("preview-button").disabled = true;
     element("minimax-input-fields").classList.add("hidden");
     element("minimax-submit-summary").classList.add("hidden");
   }
@@ -1223,7 +1218,7 @@ function fillGenerationPromptFields(body, resetSelectedTags = false) {
   element("generate-anima-prompt").value = body.prompt || "";
   element("generate-negative").value = body.negative || "";
   element("generate-minimax-prompt").value = body.prompt || "";
-  renderAnimaSubmissionSummary();
+  updateGenerationSubmitButtonLabel();
 }
 
 /** 편집기 입력만 채우고 생성 화면과 태그 선택은 유지합니다. */
@@ -1479,27 +1474,21 @@ function animaPromptSections(promptText) {
   return promptSections;
 }
 
-/** 현재 Anima 원본의 작업 수와 Prompt별 장수를 합산해 제출 전에 표시합니다. */
-function renderAnimaSubmissionSummary() {
-  const summaryElement = element("anima-submit-summary");
+/** Workflow와 복원 상태에 맞춰 제출 버튼의 작업 수와 총 생성 장수를 갱신합니다. */
+function updateGenerationSubmitButtonLabel() {
+  const submitButton = element("submit-button");
+  if (submitButton.disabled) return;
   const isAnima = element("generate-workflow").value === "anima";
   const usesFavoriteRestoration = Boolean(requestFavoriteState.restoration);
-  summaryElement.classList.toggle("hidden", !isAnima || usesFavoriteRestoration);
-  const submitButton = element("submit-button");
   if (!isAnima || usesFavoriteRestoration) {
-    if (!submitButton.disabled) submitButton.textContent = "작업 제출";
+    submitButton.textContent = "작업 제출";
     return;
   }
   const promptCount = animaPromptSections(element("generate-anima-prompt").value).length;
   const imagesPerPrompt = Number(element("generate-count").value);
   const countIsValid = Number.isInteger(imagesPerPrompt) && imagesPerPrompt >= 1 && imagesPerPrompt <= 100;
-  summaryElement.textContent = countIsValid
-    ? `Prompt ${promptCount}개 × 각 ${imagesPerPrompt}장 = 작업 ${promptCount}개 · 총 ${promptCount * imagesPerPrompt}장`
-    : "프롬프트당 생성 장수는 1~100 사이의 정수로 입력해 주세요.";
-  if (!submitButton.disabled) {
-    submitButton.textContent = promptCount > 1 && countIsValid
-      ? `${promptCount}개 작업 · 총 ${promptCount * imagesPerPrompt}장 제출` : "작업 제출";
-  }
+  submitButton.textContent = promptCount > 1 && countIsValid
+    ? `${promptCount}개 작업 · 총 ${promptCount * imagesPerPrompt}장 제출` : "작업 제출";
 }
 
 /** 전체 Prompt와 선택한 하위 태그에서 아직 후보를 선택하지 않은 참조를 반환합니다. */
@@ -1593,7 +1582,7 @@ function activeSelectedTagIds() {
 
 /** 필요한 참조의 선택 상태와 관련 그룹의 checkbox만 표시합니다. */
 function renderGenerateTagGroups() {
-  renderAnimaSubmissionSummary();
+  updateGenerationSubmitButtonLabel();
   const container = element("generate-tag-groups");
   const requiredKeys = requiredTagKeys();
   if (!requiredKeys.size) {
@@ -2443,40 +2432,6 @@ function generationSettings() {
   };
 }
 
-/** 태그 선택 경로와 양쪽 확정 Prompt를 하나의 미리보기 예시로 표시합니다. */
-function promptPreviewExampleMarkup(example) {
-  const selectedNames = example.selected_path.map((item) => item.name).join(" → ");
-  const negativeNames = (example.negative_selected_path || []).map((item) => item.name).join(" → ");
-  const negativeMarkup = example.negative
-    ? `<div class="preview-negative"><strong>Negative Prompt${negativeNames ? ` · ${escapeHtml(negativeNames)}` : ""}</strong>${escapeHtml(example.negative)}</div>`
-    : "";
-  return `<div class="preview-item"><strong>${example.index}. ${escapeHtml(selectedNames)} · seed ${example.seed}</strong>${escapeHtml(example.prompt)}${negativeMarkup}</div>`;
-}
-
-/** 각 원본 Prompt에 속한 확정 예시를 별도 묶음으로 표시합니다. */
-async function previewPrompt() {
-  validateAnimaPromptSubmission();
-  const workflow = element("generate-workflow").value;
-  const response = await apiRequest("/api/prompts/preview", {
-    method: "POST",
-    body: JSON.stringify({
-      workflow,
-      body: generateBody(),
-      selected_tag_ids: activeSelectedTagIds(),
-      count: 5,
-    }),
-  });
-  element("preview-results").classList.remove("hidden");
-  const promptSections = response.prompt_sections || [];
-  if (workflow === "anima" && promptSections.length > 1) {
-    element("preview-results").innerHTML = promptSections.map(section =>
-      `<section class="prompt-preview-section"><h3>Prompt ${section.section_index}/${promptSections.length}</h3>${section.examples.map(promptPreviewExampleMarkup).join("")}</section>`,
-    ).join("");
-  } else {
-    element("preview-results").innerHTML = response.examples.map(promptPreviewExampleMarkup).join("");
-  }
-}
-
 /** 상대 경로의 폴더 구분자는 유지하면서 파일명 특수문자를 URL에 안전하게 넣습니다. */
 function encodedOutputPath(relativePath) {
   return relativePath.split("/").map(encodeURIComponent).join("/");
@@ -2780,7 +2735,7 @@ async function submitBatch() {
   } finally {
     submitButton.disabled = false;
     submitButton.textContent = "작업 제출";
-    renderAnimaSubmissionSummary();
+    updateGenerationSubmitButtonLabel();
   }
 }
 
@@ -3172,8 +3127,6 @@ async function restoreJobGeneration(jobIdentifier) {
     element("job-description").value = job.description || "";
     element("job-history-folder").value = job.folder_id || "";
     clearMinimaxInputs(false);
-    element("preview-results").innerHTML = "";
-    element("preview-results").classList.add("hidden");
     switchView("generate", { resetScroll: true });
     showNotice(job.workflow === "minimax_h3"
       ? "작업의 입력값을 복원했습니다. MiniMax 입력 이미지를 다시 선택해 주세요."
@@ -3182,7 +3135,7 @@ async function restoreJobGeneration(jobIdentifier) {
   } finally {
     applicationState.restoringJobId = null;
     element("submit-button").disabled = false;
-    renderAnimaSubmissionSummary();
+    updateGenerationSubmitButtonLabel();
     renderJobsList();
   }
 }
@@ -4672,7 +4625,7 @@ function bindEvents() {
     runAction(loadLoras);
   });
   element("generate-anima-prompt").addEventListener("input", renderGenerateTagGroups);
-  element("generate-count").addEventListener("input", renderAnimaSubmissionSummary);
+  element("generate-count").addEventListener("input", updateGenerationSubmitButtonLabel);
   element("generate-negative").addEventListener("input", renderGenerateTagGroups);
   element("generate-minimax-prompt").addEventListener("input", renderGenerateTagGroups);
   for (const identifier of ["generate-anima-prompt", "generate-negative", "generate-minimax-prompt"]) {
@@ -4906,9 +4859,6 @@ function bindEvents() {
   for (const inputIdentifier of ["minimax-generation-mode", "minimax-duration"]) {
     element(inputIdentifier).addEventListener("input", renderMinimaxInputs);
   }
-  element("preview-button").addEventListener("click", () =>
-    runAction(previewPrompt),
-  );
   element("submit-button").addEventListener("click", () =>
     runAction(submitBatch),
   );
@@ -5608,9 +5558,8 @@ function clearFavoriteRestoration() {
   requestFavoriteState.restoration = null;
   element("favorite-restoration-panel").classList.add("hidden");
   element("generate-count").disabled = false;
-  element("preview-button").disabled = false;
   element("generate-tag-fields").classList.remove("hidden");
-  renderAnimaSubmissionSummary();
+  updateGenerationSubmitButtonLabel();
 }
 
 /** 원본과 확정 Prompt를 구분하되 생성 Seed와 단건 제출은 함께 고정합니다. */
@@ -5625,11 +5574,10 @@ function setFavoriteRestoreMode(mode) {
   element("generate-tag-fields").classList.add("hidden");
   element("generate-count").value = 1;
   element("generate-count").disabled = true;
-  element("preview-button").disabled = true;
   element("favorite-restore-exact").setAttribute("aria-pressed", String(mode === "exact"));
   element("favorite-restore-source").setAttribute("aria-pressed", String(mode === "source"));
   element("favorite-restoration-summary").textContent = `Seed ${favorite.resolved.settings.seed} 고정 · 요청 1건 · ${mode === "exact" ? "확정 Prompt 사용, 태그·wildcard 재추첨 없음" : "보관된 태그 후보에서 다시 추첨"}${favorite.workflow === "minimax_h3" ? " · 보관된 입력 이미지 사용" : ""}`;
-  renderAnimaSubmissionSummary();
+  updateGenerationSubmitButtonLabel();
   element("favorite-restoration-original").innerHTML = favoriteOriginalMarkup(favorite);
   element("favorite-restoration-candidates").innerHTML = mode === "source" ? favorite.selected_tags.map(tag => `
     <label class="favorite-snapshot-candidate">

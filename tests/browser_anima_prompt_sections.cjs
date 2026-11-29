@@ -31,11 +31,10 @@ function createPromptSectionFixtures() {
   ];
   fixtures.jobs = [];
   fixtures.submissions = [];
-  fixtures.previews = [];
   return fixtures;
 }
 
-/** 기본 Prompt 관리 Mock에 여러 Job·미리보기·개별 입력 복원 응답을 연결합니다. */
+/** 기본 Prompt 관리 Mock에 여러 Job과 개별 입력 복원 응답을 연결합니다. */
 function createPromptSectionHandler(fixtures) {
   const baseHandler = createPromptHandler(fixtures);
   return async function handlePromptSectionRequest(route) {
@@ -44,17 +43,7 @@ function createPromptSectionHandler(fixtures) {
     if (await handleJobFolderReadRequest(route, fixtures.jobs)) return;
     let response;
     if (requestPath === "/api/tags") response = { groups: fixtures.tagGroups, entries: fixtures.tagEntries };
-    else if (requestPath === "/api/prompts/preview") {
-      fixtures.previews.push(request.postDataJSON());
-      const promptSections = [];
-      for (let sectionIndex = 0; sectionIndex < promptTexts.length; sectionIndex += 1) {
-        promptSections.push({ section_index: sectionIndex + 1, prompt: promptTexts[sectionIndex], examples: [{
-          index: 1, seed: sectionIndex + 100, prompt: sectionIndex === 0 ? "character A is cooking, quality" : "character B is eating spaghetti, quality, at a dining table",
-          negative: "blurry", selected_path: [{ name: sectionIndex === 0 ? "캐릭터 A" : "캐릭터 B" }], negative_selected_path: [],
-        }] });
-      }
-      response = { examples: promptSections.flatMap(section => section.examples), prompt_sections: promptSections };
-    } else if (requestPath === "/api/batches") {
+    else if (requestPath === "/api/batches") {
       const payload = request.postDataJSON();
       fixtures.submissions.push(payload);
       const registeredJobs = [];
@@ -87,7 +76,7 @@ function createPromptSectionHandler(fixtures) {
   };
 }
 
-/** 전체 Prompt의 선택 검사·규모 표시·묶음 미리보기·작업별 복원을 화면 크기별로 확인합니다. */
+/** 전체 Prompt의 선택 검사·규모 표시·제출·작업별 복원을 화면 크기별로 확인합니다. */
 async function verifyPromptSectionGeneration(browser, viewport, screenshotName) {
   const fixtures = createPromptSectionFixtures();
   const browserPage = await browser.newPage({ viewport });
@@ -109,21 +98,13 @@ async function verifyPromptSectionGeneration(browser, viewport, screenshotName) 
     }
     await browserPage.locator("#generate-count").fill("3");
     assert.equal(await browserPage.locator("#generate-anima-prompt").inputValue(), originalPrompt);
-    assert.equal(await browserPage.locator("#anima-submit-summary").textContent(), "Prompt 2개 × 각 3장 = 작업 2개 · 총 6장");
     assert.equal(await browserPage.locator("#submit-button").textContent(), "2개 작업 · 총 6장 제출");
     await browserPage.locator('[data-select-tag="character-a"]').check();
     await browserPage.locator('[data-select-tag="quality"]').check();
     await browserPage.locator("#submit-button").click();
     await browserPage.waitForFunction(() => document.getElementById("notice").textContent.includes("[DINING]"));
     assert.equal(fixtures.submissions.length, 0);
-    await browserPage.locator("#preview-button").click();
-    assert.equal(fixtures.previews.length, 0);
     await browserPage.locator('[data-select-tag="dining"]').check();
-    await browserPage.locator("#preview-button").click();
-    await browserPage.locator(".prompt-preview-section").last().waitFor();
-    assert.deepEqual(await browserPage.locator(".prompt-preview-section h3").allTextContents(), ["Prompt 1/2", "Prompt 2/2"]);
-    assert.match(await browserPage.locator(".prompt-preview-section").first().textContent(), /is cooking/);
-    assert.match(await browserPage.locator(".prompt-preview-section").last().textContent(), /eating spaghetti/);
     await browserPage.locator("#submit-button").click();
     await browserPage.waitForFunction(() => document.getElementById("notice").textContent.includes("작업 2개 접수 완료"));
     assert.equal(fixtures.submissions.length, 1);
@@ -140,7 +121,6 @@ async function verifyPromptSectionGeneration(browser, viewport, screenshotName) 
     assert.equal(await browserPage.locator("#generate-anima-prompt").inputValue(), promptTexts[0]);
     assert.equal(await browserPage.locator("#generate-count").inputValue(), "3");
     assert.equal(await browserPage.locator("#generate-preset").inputValue(), "");
-    assert.equal(await browserPage.locator("#anima-submit-summary").textContent(), "Prompt 1개 × 각 3장 = 작업 1개 · 총 3장");
     await browserPage.locator("#generate-preset").selectOption("multiple-situations");
     assert.equal(await browserPage.locator("#generate-anima-prompt").inputValue(), originalPrompt);
     await browserPage.locator("#generate-anima-prompt").fill("-----\n  \n-----");
@@ -173,7 +153,7 @@ async function main() {
   try {
     await verifyPromptSectionGeneration(browser, { width: 1440, height: 1000 }, "desktop.png");
     await verifyPromptSectionGeneration(browser, { width: 320, height: 844 }, "mobile.png");
-    console.log("Passed: Anima prompt counts, tag validation across sections, grouped previews, one submission, separate job cards, restoration, desktop/mobile layout.");
+    console.log("Passed: Anima prompt counts, tag validation across sections, one submission, separate job cards, restoration, desktop/mobile layout.");
   } finally {
     await browser.close();
   }

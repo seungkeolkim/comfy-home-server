@@ -333,12 +333,7 @@
           <div class="panel submit-panel">
             <p id="minimax-submit-summary" class="hint hidden" role="status"></p>
             <div class="submit-details">
-              <strong>제출 전 확인</strong>
-              <p id="preview-hint" class="hint">
-                미리보기는 실제 Impact wildcard 결과를 보여줍니다.
-              </p>
-              <p id="generate-count-hint" class="hint">각 Prompt에 같은 생성 장수를 적용합니다. 이미지마다 태그 항목과 wildcard를 새로 선택합니다.</p>
-              <p id="anima-submit-summary" class="hint" role="status"></p>
+              <strong>제출</strong>
               <label for="job-description">작업 설명 · 선택</label>
               <input id="job-description" type="text" maxlength="200" placeholder="예: 아침 조명 비교" />
               <div class="submission-folder-heading">
@@ -348,9 +343,7 @@
               <select id="job-history-folder"><option value="">미분류</option></select>
             </div>
             <div class="inline-actions">
-              <button id="preview-button" class="button subtle" type="button">
-                Prompt 미리보기</button
-              ><div id="generate-count-field" class="request-count-field">
+              <div id="generate-count-field" class="request-count-field">
                 <label for="generate-count">프롬프트당 생성 장수</label>
                 <input id="generate-count" type="number" min="1" max="100" value="1" required />
               </div>
@@ -359,7 +352,6 @@
               </button>
             </div>
           </div>
-          <div id="preview-results" class="preview-results hidden"></div>
         </section>
 
         <section id="view-jobs" class="view hidden">

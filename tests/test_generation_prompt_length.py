@@ -1,4 +1,4 @@
-"""긴 일반 생성 Prompt의 Preset 저장·미리보기·작업 제출에서 원문 보존을 검증합니다."""
+"""긴 일반 생성 Prompt의 Preset 저장·작업 제출에서 원문 보존을 검증합니다."""
 
 from io import BytesIO
 from pathlib import Path
@@ -12,7 +12,7 @@ from test_submission_worker import wait_for_admission
 
 
 @pytest.mark.parametrize("workflow", ["anima", "minimax_h3"])
-def test_long_generation_prompts_survive_presets_previews_and_submission(tmp_path: Path, workflow: str) -> None:
+def test_long_generation_prompts_survive_presets_and_submission(tmp_path: Path, workflow: str) -> None:
     """16,000자를 넘는 원문과 Negative가 API·SQLite·실행 Graph를 거치며 잘리지 않습니다."""
 
     fake_client = FakeComfyClient()
@@ -31,10 +31,6 @@ def test_long_generation_prompts_survive_presets_previews_and_submission(tmp_pat
         assert preset_response.status_code == 200, preset_response.text
         assert preset_response.json()["body"] == body
         assert client.get("/api/presets").json()[0]["body"] == body
-        preview_response = client.post("/api/prompts/preview", json={"workflow": workflow, "body": body, "count": 1})
-        assert preview_response.status_code == 200, preview_response.text
-        assert [example["prompt"] for example in preview_response.json()["examples"]] == expected_prompts
-        assert all(example["negative"] == negative_text for example in preview_response.json()["examples"])
         submission_payload = {"workflow": workflow, "body": body, "count": 1}
         if workflow == "minimax_h3":
             image_bytes = BytesIO()

@@ -141,8 +141,8 @@ def test_two_prompt_sections_create_six_independent_requests(tmp_path: Path, mon
         assert all(metadata["home_server_request"]["prompt_section"]["section_count"] == 2 for _, metadata in fake_client.submissions)
 
 
-def test_preview_groups_sections_and_preset_preserves_complete_source(tmp_path: Path) -> None:
-    """Preset 원문을 그대로 저장하고 Prompt별 미리보기는 독립 묶음으로 반환합니다."""
+def test_preset_preserves_complete_prompt_sections(tmp_path: Path) -> None:
+    """여러 Prompt의 구분자와 공백을 Preset 원문으로 그대로 보존합니다."""
 
     fake_client = FakeComfyClient()
     application = create_processing_test_app(tmp_path, fake_client)
@@ -152,27 +152,18 @@ def test_preview_groups_sections_and_preset_preserves_complete_source(tmp_path: 
         preset_response = client.post("/api/presets", json={"workflow": "anima", "name": "여러 상황", "body": source_body})
         assert preset_response.status_code == 200
         assert preset_response.json()["body"] == source_body
-        preview_response = client.post("/api/prompts/preview", json={"workflow": "anima", "body": source_body, "count": 2})
-        assert preview_response.status_code == 200, preview_response.text
-        preview = preview_response.json()
-        assert len(preview["examples"]) == 4
-        assert [section["prompt"] for section in preview["prompt_sections"]] == ["cooking", "eating"]
-        for section in preview["prompt_sections"]:
-            assert [example["index"] for example in section["examples"]] == [1, 2]
-            assert all(example["prompt"] == section["prompt"] and example["negative"] == "blurry" for example in section["examples"])
         assert fake_client.submissions == []
         assert client.get("/api/jobs").json()["total"] == 0
 
 
-@pytest.mark.parametrize("endpoint", ["/api/batches", "/api/prompts/preview"])
-def test_invalid_later_section_is_rejected_before_any_job_or_preview(tmp_path: Path, endpoint: str) -> None:
-    """두 번째 블록의 누락 참조가 앞 작업 저장이나 미리보기 호출을 남기지 않습니다."""
+def test_invalid_later_section_is_rejected_before_any_job(tmp_path: Path) -> None:
+    """두 번째 블록의 누락 참조가 앞 작업 저장이나 ComfyUI 호출을 남기지 않습니다."""
 
     fake_client = FakeComfyClient()
     application = create_processing_test_app(tmp_path, fake_client)
     with TestClient(application) as client:
         client.post("/api/login", json={"password": "test"}).raise_for_status()
-        response = client.post(endpoint, json={"workflow": "anima", "body": {"prompt": "cooking\n-----\n[MISSING]"}})
+        response = client.post("/api/batches", json={"workflow": "anima", "body": {"prompt": "cooking\n-----\n[MISSING]"}})
         assert response.status_code == 422
         assert "Prompt 2" in response.json()["detail"]
         assert client.get("/api/jobs").json()["total"] == 0

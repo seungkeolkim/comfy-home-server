@@ -127,11 +127,10 @@ def test_slow_database_read_keeps_session_and_cancellation_responsive(
             assert read_future.result().status_code == 200
 
 
-@pytest.mark.parametrize("endpoint", ["/api/prompts/preview", "/api/batches"])
 def test_slow_tag_validation_does_not_block_other_requests(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, endpoint: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """미리보기·제출의 태그 검증이 지연되어도 조회와 취소는 처리됩니다."""
+    """제출의 태그 검증이 지연되어도 조회와 취소는 처리됩니다."""
 
     from home_server.application import selected_tag_definitions
 
@@ -151,7 +150,7 @@ def test_slow_tag_validation_does_not_block_other_requests(
     with TestClient(app) as client:
         client.post("/api/login", json={"password": "test"})
         with ThreadPoolExecutor(max_workers=1) as executor:
-            validation_future = executor.submit(client.post, endpoint, json={
+            validation_future = executor.submit(client.post, "/api/batches", json={
                 "workflow": "anima", "body": {"prompt": "portrait"}, "count": 1,
             })
             assert validation_started.wait(2)

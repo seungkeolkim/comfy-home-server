@@ -153,15 +153,6 @@ class PresetInput(BaseModel):
     body: dict[str, Any]
 
 
-class PreviewInput(BaseModel):
-    """Prompt 확장 미리보기 요청입니다."""
-
-    workflow: str = "anima"
-    body: dict[str, Any]
-    selected_tag_ids: list[str] = Field(default_factory=list)
-    count: int = Field(default=5, ge=1, le=20)
-
-
 def normalize_job_description(value: str) -> str:
     """생성·수정에서 같은 한 줄 설명과 앞뒤 공백 정리 규칙을 적용합니다."""
 
@@ -1221,58 +1212,6 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         if not server.database.delete_tag_entry(tag_id):
             raise HTTPException(404, "태그 항목을 찾을 수 없습니다.")
         return JSONResponse({"deleted": True})
-
-    @app.post("/api/prompts/preview")
-    async def preview(payload: PreviewInput):
-        """Anima의 Prompt별 예시를 묶고 각 예시의 태그와 wildcard를 독립 추첨합니다."""
-
-        if payload.workflow not in {"anima", "minimax_h3"}:
-            raise HTTPException(422, "지원하지 않는 workflow입니다.")
-        try:
-            if payload.workflow == "anima":
-                prompt_sections = split_anima_prompt_sections(payload.body)
-                selected_tags = await asyncio.to_thread(
-                    selected_anima_prompt_section_tags, server.database, payload.selected_tag_ids, prompt_sections,
-                )
-            else:
-                prompt_text = minimax_prompt_template(payload.body)
-                prompt_sections = [payload.body]
-                selected_tags = await asyncio.to_thread(
-                    selected_tag_definitions, server.database, payload.selected_tag_ids, prompt_text,
-                )
-            examples = []
-            section_previews = []
-            for section_index, section_body in enumerate(prompt_sections, start=1):
-                section_examples = []
-                for example_index in range(payload.count):
-                    prompt_seed = secrets.randbelow(2**31)
-                    if payload.workflow == "anima":
-                        template, negative_template, selected_path, negative_selected_path = await asyncio.to_thread(
-                            resolve_anima_prompts, section_body, selected_tags, prompt_seed,
-                        )
-                        resolved = await server.comfy.populate_wildcards(template, prompt_seed)
-                        resolved_negative = await server.comfy.populate_wildcards(negative_template, prompt_seed)
-                    else:
-                        resolved, selected_path = await asyncio.to_thread(
-                            resolve_tag_text, prompt_text, selected_tags, random.Random(prompt_seed),
-                        )
-                        resolved_negative = ""
-                        negative_selected_path = []
-                    section_examples.append({
-                        "index": example_index + 1, "seed": prompt_seed,
-                        "prompt": resolved, "negative": resolved_negative, "selected_path": selected_path,
-                        "negative_selected_path": negative_selected_path,
-                    })
-                examples.extend(section_examples)
-                section_previews.append({"section_index": section_index, "prompt": section_body["prompt"], "examples": section_examples})
-        except ValueError as exception:
-            raise HTTPException(422, str(exception)) from exception
-        except Exception as exception:
-            raise HTTPException(502, str(exception)) from exception
-        combined_prompt = examples[0]["prompt"] if payload.workflow == "minimax_h3" else None
-        return await asyncio.to_thread(JSONResponse, {
-            "combined_prompt": combined_prompt, "examples": examples, "prompt_sections": section_previews,
-        })
 
     @app.get("/api/loras")
     async def loras():

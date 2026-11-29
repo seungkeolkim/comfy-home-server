@@ -669,7 +669,7 @@ def test_anima_request_count_submits_independent_single_images(tmp_path: Path, m
 
 
 def test_minimax_batch_preserves_plain_prompt_for_each_image(tmp_path: Path) -> None:
-    """MiniMax preset·미리보기·여러 이미지 제출에서 평문을 확장하지 않습니다."""
+    """MiniMax preset·여러 이미지 제출에서 평문을 확장하지 않습니다."""
 
     output_directory = tmp_path / "comfy_output"
     config = AppConfig(
@@ -693,14 +693,6 @@ def test_minimax_batch_preserves_plain_prompt_for_each_image(tmp_path: Path) -> 
         assert client.post("/api/presets", json={
             "name": "Invalid", "workflow": "minimax_h3", "body": {"prefix": plain_text},
         }).status_code == 422
-
-        preview_response = client.post("/api/prompts/preview", json={
-            "workflow": "minimax_h3", "body": {"prompt": plain_text}, "count": 5,
-        })
-        assert preview_response.status_code == 200
-        assert preview_response.json()["combined_prompt"] == plain_text
-        assert preview_response.json()["examples"][0]["prompt"] == plain_text
-        assert fake_comfy.wildcard_prompts == []
 
         upload_ids = []
         for image_name in ("first.png", "second.png"):
@@ -1020,7 +1012,7 @@ def test_protection_changed_after_job_read_still_preserves_files(tmp_path: Path,
         assert read_original_job("racing-job")["deletion_protected"] is True
 
 
-def test_negative_tags_are_validated_previewed_and_submitted_as_fixed_text(tmp_path: Path) -> None:
+def test_negative_tags_are_validated_and_submitted_as_fixed_text(tmp_path: Path) -> None:
     """Negative 전용 중첩 참조와 wildcard를 확정하고 오류는 ComfyUI 제출 전에 거부합니다."""
 
     output_directory = tmp_path / "output"
@@ -1053,30 +1045,17 @@ def test_negative_tags_are_validated_previewed_and_submitted_as_fixed_text(tmp_p
         body = {"prompt": "portrait", "negative": "lowres, [AVOID]"}
         selected_ids = [tag["tag_id"] for tag in selected_tags]
         for selected_subset, missing_key in (([], "AVOID"), (selected_ids[:1], "BAD_DETAIL")):
-            for endpoint in ("/api/prompts/preview", "/api/batches"):
-                rejected = client.post(endpoint, json={
-                    "workflow": "anima", "body": body, "selected_tag_ids": selected_subset,
-                })
-                assert rejected.status_code == 422
-                assert missing_key in rejected.json()["detail"]
+            rejected = client.post("/api/batches", json={
+                "workflow": "anima", "body": body, "selected_tag_ids": selected_subset,
+            })
+            assert rejected.status_code == 422
+            assert missing_key in rejected.json()["detail"]
         assert fake_comfy.submissions == []
         assert fake_comfy.wildcard_prompts == []
         assert client.get("/api/jobs").json()["total"] == 0
-        for endpoint in ("/api/prompts/preview", "/api/batches"):
-            assert client.post(endpoint, json={
-                "workflow": "anima", "body": {"prompt": "portrait", "negative": None},
-            }).status_code == 422
-
-        preview_response = client.post("/api/prompts/preview", json={
-            "workflow": "anima", "body": body, "selected_tag_ids": selected_ids, "count": 1,
-        })
-        assert preview_response.status_code == 200
-        example = preview_response.json()["examples"][0]
-        assert example["prompt"] == "portrait"
-        assert example["negative"] == "lowres, bad hands, blur"
-        assert example["selected_path"] == []
-        assert [item["tag_key"] for item in example["negative_selected_path"]] == ["AVOID", "BAD_DETAIL"]
-        assert fake_comfy.wildcard_prompts == ["portrait", "lowres, bad hands, {blur|noise}"]
+        assert client.post("/api/batches", json={
+            "workflow": "anima", "body": {"prompt": "portrait", "negative": None},
+        }).status_code == 422
 
         submission_response = client.post("/api/batches", json={
             "workflow": "anima", "body": body, "selected_tag_ids": selected_ids, "count": 1,
@@ -1089,24 +1068,26 @@ def test_negative_tags_are_validated_previewed_and_submitted_as_fixed_text(tmp_p
             time.sleep(0.05)
         request_result = job["requests"][0]["result"]
         assert job["inputs"]["body"]["negative"] == "lowres, [AVOID]"
-        assert request_result["negative"] == example["negative"]
-        assert request_result["negative_selected_path"] == example["negative_selected_path"]
+        assert request_result["prompt"] == "portrait"
+        assert request_result["negative"] == "lowres, bad hands, blur"
+        assert request_result["selected_path"] == []
+        assert [item["tag_key"] for item in request_result["negative_selected_path"]] == ["AVOID", "BAD_DETAIL"]
+        assert fake_comfy.wildcard_prompts == ["portrait", "lowres, bad hands, {blur|noise}"]
         submitted_workflow, metadata = fake_comfy.submissions[0]
-        assert submitted_workflow["4"]["inputs"]["populated_text"] == example["negative"]
+        assert submitted_workflow["4"]["inputs"]["populated_text"] == request_result["negative"]
         assert submitted_workflow["4"]["inputs"]["mode"] == "fixed"
-        assert metadata["home_server_request"]["negative"] == example["negative"]
-        assert metadata["home_server_request"]["negative_selected_path"] == example["negative_selected_path"]
+        assert metadata["home_server_request"]["negative"] == request_result["negative"]
+        assert metadata["home_server_request"]["negative_selected_path"] == request_result["negative_selected_path"]
 
         cycle_tag = selected_tags[1]
         assert client.put(f"/api/tags/entries/{cycle_tag['tag_id']}", json={
             "group_id": cycle_tag["group_id"], "name": "BAD_DETAIL", "content": "[AVOID]",
         }).status_code == 200
-        for endpoint in ("/api/prompts/preview", "/api/batches"):
-            rejected = client.post(endpoint, json={
-                "workflow": "anima", "body": body, "selected_tag_ids": selected_ids,
-            })
-            assert rejected.status_code == 422
-            assert "cycle" in rejected.json()["detail"]
+        rejected = client.post("/api/batches", json={
+            "workflow": "anima", "body": body, "selected_tag_ids": selected_ids,
+        })
+        assert rejected.status_code == 422
+        assert "cycle" in rejected.json()["detail"]
         assert len(fake_comfy.submissions) == 1
         assert client.get("/api/jobs").json()["total"] == 1
 
@@ -1173,14 +1154,12 @@ def test_shared_group_references_update_candidates_and_preserve_snapshots(tmp_pa
         assert moved_entry.status_code == 200
         moved_definitions = selected_tag_definitions(database, selected_ids, "[CHR] [PEOPLE]")
         assert [definition["tag_key"] for definition in moved_definitions] == ["CHR", "PEOPLE", "CHR"]
-        preview_response = client.post("/api/prompts/preview", json={
-            "workflow": "anima", "body": {"prompt": "[CHR]"}, "selected_tag_ids": selected_ids, "count": 5,
-        })
-        assert preview_response.status_code == 200
-        assert all(example["prompt"] in {"character A", "character C"} for example in preview_response.json()["examples"])
+        assert {resolve_tag_prompt({"prompt": "[CHR]"}, moved_definitions, seed)[0] for seed in range(100)} == {
+            "character A", "character C",
+        }
 
 
-def test_tag_api_previews_and_submits_snapshot_before_comfy_queue(tmp_path: Path) -> None:
+def test_tag_api_submits_snapshot_before_comfy_queue(tmp_path: Path) -> None:
     """태그 그룹과 항목을 저장하고 확정 Prompt 및 선택 경로를 작업에 남깁니다."""
 
     output_directory = tmp_path / "output"
@@ -1239,15 +1218,6 @@ def test_tag_api_previews_and_submits_snapshot_before_comfy_queue(tmp_path: Path
         })
         assert missing_character.status_code == 422
         assert "[CHR]" in missing_character.json()["detail"]
-        preview = client.post("/api/prompts/preview", json={
-            "workflow": "anima", "body": body,
-            "selected_tag_ids": selected_ids, "count": 1,
-        })
-        assert preview.status_code == 200
-        example = preview.json()["examples"][0]
-        assert example["prompt"] == "quality, character A and character A, fight"
-        assert [item["name"] for item in example["selected_path"]] == ["싸움", "두 사람", "A", "A"]
-
         response = client.post("/api/batches", json={
             "workflow": "anima", "body": body,
             "selected_tag_ids": selected_ids, "count": 1,
@@ -1260,10 +1230,10 @@ def test_tag_api_previews_and_submits_snapshot_before_comfy_queue(tmp_path: Path
             time.sleep(0.05)
         request = job["requests"][0]
         assert app.state.home_server.database.get_job_inputs(job["job_id"])["inputs"]["selected_tags"][2]["content"] == "character A"
-        assert request["result"]["prompt"] == example["prompt"]
-        assert len(request["result"]["selected_path"]) == 4
+        assert request["result"]["prompt"] == "quality, character A and character A, fight"
+        assert [item["name"] for item in request["result"]["selected_path"]] == ["싸움", "두 사람", "A", "A"]
         assert fake_comfy.submissions[0][0]["3"]["inputs"]["mode"] == "fixed"
-        assert fake_comfy.submissions[0][0]["3"]["inputs"]["populated_text"] == example["prompt"]
+        assert fake_comfy.submissions[0][0]["3"]["inputs"]["populated_text"] == request["result"]["prompt"]
 
         saved_preset = client.post("/api/presets", json={
             "name": "태그 버전", "workflow": "anima",
@@ -1278,11 +1248,13 @@ def test_tag_api_previews_and_submits_snapshot_before_comfy_queue(tmp_path: Path
             "name": "A", "content": "character B", "weight": 1,
         }).status_code == 200
         assert app.state.home_server.database.get_job_inputs(response.json()["job_id"])["inputs"]["selected_tags"][2]["content"] == "character A"
-        historical_preview = client.post("/api/prompts/preview", json={
+        current_submission = client.post("/api/batches", json={
             "workflow": "anima", "body": saved_body,
             "selected_tag_ids": selected_ids, "count": 1,
         })
-        assert historical_preview.json()["examples"][0]["prompt"] == "quality, character B and character B, fight"
+        assert current_submission.status_code == 200
+        current_job = wait_for_job_status(client, current_submission.json()["job_id"], "pending")
+        assert current_job["requests"][0]["result"]["prompt"] == "quality, character B and character B, fight"
         saved_again = client.post("/api/presets", json={
             "preset_id": saved_preset.json()["preset_id"], "name": "태그 버전",
             "workflow": "anima", "body": saved_body,
@@ -1290,12 +1262,6 @@ def test_tag_api_previews_and_submits_snapshot_before_comfy_queue(tmp_path: Path
         assert saved_again.status_code == 200
         assert saved_again.json()["version"] == 2
         assert saved_again.json()["body"] == saved_body
-        current_preview = client.post("/api/prompts/preview", json={
-            "workflow": "anima", "body": body,
-            "selected_tag_ids": selected_ids, "count": 1,
-        })
-        assert "character B" in current_preview.json()["examples"][0]["prompt"]
-
         assert client.put(f"/api/tags/entries/{pair_tag['tag_id']}", json={
             "group_id": pair_group["group_id"],
             "name": "두 사람", "content": "[ACTION]", "weight": 1,
@@ -1306,7 +1272,7 @@ def test_tag_api_previews_and_submits_snapshot_before_comfy_queue(tmp_path: Path
         })
         assert rejected.status_code == 422
         assert "cycle" in rejected.json()["detail"]
-        assert client.get("/api/jobs").json()["total"] == 1
+        assert client.get("/api/jobs").json()["total"] == 2
         historical_job_inputs = app.state.home_server.database.get_job_inputs(response.json()["job_id"])
         deleted_group_response = client.delete(f"/api/tags/groups/{character_group['group_id']}")
         assert deleted_group_response.status_code == 200

@@ -107,7 +107,6 @@ async function verifyRequestFavorites(browser, viewportWidth) {
     assert.equal(await page.locator("#generate-negative").inputValue(), "saved negative");
     assert.equal(await page.locator("#generate-count").inputValue(), "1");
     assert.equal(await page.locator("#generate-count").isDisabled(), true);
-    assert.equal(await page.locator("#preview-button").isDisabled(), true);
     assert.equal(await page.evaluate(() => applicationState.selectedLoras[0].strength), 0.75);
     assert.equal((await (await page.request.get(`${baseUrl}/api/jobs?summary=true`)).json()).total, 1);
     await page.locator("#favorite-restore-source").click();
@@ -193,7 +192,6 @@ async function verifyMinimaxFavorite(browser) {
     }, submittedJob.job_id);
     await page.locator("#clear-favorite-restoration").click();
     assert.equal(await page.locator("#minimax-input-fields").isVisible(), true);
-    assert.equal(await page.locator("#preview-button").isDisabled(), false);
     assert.deepEqual(pageErrors, []);
     console.log("MiniMax favorite verified: archived job input, deleted source, fixed Seed and single submission");
   } finally {

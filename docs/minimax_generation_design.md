@@ -103,12 +103,12 @@
 - 태그 선택 영역은 현재 Workflow의 Prompt를 참조합니다. Anima만 Negative Prompt 참조도 함께 탐색합니다. 다른 모델의 숨겨진 입력은 MiniMax의 태그 후보를 만들지 않습니다.
 - 단건과 폴더 작업 모두 이미지별로 독립 추첨합니다. 같은 태그 참조를 반복하면 각 위치에서 독립적으로 선택하며 같은 항목이 반복될 수 있습니다.
 - 태그 치환은 앱 서버에서 수행합니다. MiniMax에서는 ComfyUI wildcard API를 호출하지 않으며 `{a|b}`, `__name__`, 태그 문법에 해당하지 않는 `[Scene]` 등의 원문은 유지합니다.
-- 미리보기는 이미지 없이도 추첨 예시와 선택 경로를 반환합니다. 제출 시 다시 추첨하고 후보 Snapshot을 저장하므로, 접수 후 태그가 수정·삭제되어도 대기 중 요청의 내용은 바뀌지 않습니다.
+- 제출 시 이미지마다 태그를 추첨하고 후보 Snapshot을 저장하므로, 접수 후 태그가 수정·삭제되어도 대기 중 요청의 내용은 바뀌지 않습니다.
 - 작업 공통 입력에는 원본 템플릿과 선택 후보를, 요청 result와 영상 Metadata에는 최종 Prompt·선택 경로·`tag_seed`를 보관합니다. Director Prompt, external overwrite, Timeline과 Builder state에도 동일한 확정 문구를 사용합니다. MiniMax `wildcard_seed`는 null입니다.
 - 작업 복원은 원본 템플릿과 현재 정의에 남아 있고 도달 가능한 선택 항목을 복원합니다. 삭제되거나 다른 참조로 이동한 항목은 되살리지 않습니다. 입력 이미지는 계속 다시 선택합니다.
 - 기존 DB schema와 공통 Workflow 템플릿을 유지합니다.
 
-검증: Python 전체 `230 passed, 1 skipped`; Desktop/Mobile의 MiniMax 중첩 태그 선택·미리보기·세 모드 제출, 현재 태그를 적용한 작업 복원, Anima/LoRA 태그 흐름을 확인했습니다. 실제 GPU 작업은 추가 제출하지 않았습니다.
+검증: Python 전체 `230 passed, 1 skipped`; Desktop/Mobile의 MiniMax 중첩 태그 선택·세 모드 제출, 현재 태그를 적용한 작업 복원, Anima/LoRA 태그 흐름을 확인했습니다. 실제 GPU 작업은 추가 제출하지 않았습니다.
 
 ## 8. 후속 구현: 이전 작업의 결과물을 영상 입력으로 사용
 

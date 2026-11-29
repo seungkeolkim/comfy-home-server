@@ -178,7 +178,6 @@ async function main() {
     assert.match(await browserPage.locator('[data-select-tag="character-b"]').locator("..").textContent(), /변경된 인물 B/);
     assert.equal(await browserPage.locator('[data-select-tag="deleted-character"]').count(), 0);
     assert.equal(await browserPage.locator('[data-select-tag="moved-character"]').count(), 0);
-    assert.equal(await browserPage.locator("#preview-results").isVisible(), false);
     assert.deepEqual(fixtures.mutations, []);
     await browserPage.locator("#submit-button").click();
     await browserPage.waitForFunction(() => document.getElementById("submit-button").disabled === false);

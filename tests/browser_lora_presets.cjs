@@ -18,7 +18,6 @@ const outputQueries = [];
 const outputSynchronizationRequests = [];
 const mockOutputFiles = [];
 const previewRequests = [];
-const tagPreviewRequests = [];
 let availableLoras = ["first.safetensors", "second.safetensors"];
 let loraRefreshRequestCount = 0;
 let loraRefreshCompletion = null;
@@ -103,25 +102,6 @@ async function handleBrowserRequest(route) {
     const tagId = requestPath.split("/").at(-1);
     savedTagEntries.splice(savedTagEntries.findIndex(entry => entry.tag_id === tagId), 1);
     response = { deleted: true };
-  }
-  else if (requestPath === "/api/prompts/preview" && method === "POST") {
-    const payload = request.postDataJSON();
-    tagPreviewRequests.push(payload);
-    const negativeHasAction = payload.body.negative?.includes("[ACTION]");
-    const previewPath = [
-      { tag_id: "tag-entry-1", name: "몬스터 공격" },
-      { tag_id: "tag-entry-2", name: "1인 a" },
-    ];
-    response = {
-      combined_prompt: null,
-      examples: [{
-        index: 1, seed: 77,
-        prompt: negativeHasAction ? payload.body.prompt : "character A, attacking monster",
-        negative: negativeHasAction ? "character A, attacking monster" : payload.body.negative || "",
-        selected_path: negativeHasAction ? [] : previewPath,
-        negative_selected_path: negativeHasAction ? previewPath : [],
-      }],
-    };
   }
   else if (requestPath === "/api/outputs/sync" && method === "POST") {
     outputSynchronizationRequests.push(requestPath);
@@ -500,7 +480,7 @@ async function main() {
     assert.equal(await page.locator("#submit-button").textContent(), "작업 제출");
     assert.equal(await page.locator("#generate-anima-prompt").inputValue(), "portrait");
     assert.equal(await page.locator("#notice").isVisible(), true);
-    assert.match(await page.locator("#notice").textContent(), /작업 접수 완료 · 요청 2건/);
+    assert.match(await page.locator("#notice").textContent(), /작업 1개 접수 완료 · 요청 2건/);
     assert.equal(await page.locator("#notice").evaluate(notice => notice === notice.parentElement.lastElementChild), true);
     assert.equal(await page.locator("#notice").evaluate(notice => {
       const position = notice.getBoundingClientRect();
@@ -674,9 +654,6 @@ async function main() {
     await tagPage.screenshot({ path: path.join(screenshotDirectory, "tag-management-mobile.png"), fullPage: true });
     await tagPage.locator('.mobile-nav [data-view="generate"]').click();
     await tagPage.setViewportSize({ width: 1280, height: 950 });
-    await tagPage.locator("#preview-button").click();
-    await tagPage.locator("#preview-results").getByText("character A, attacking monster").waitFor();
-    assert.deepEqual(tagPreviewRequests.at(-1).selected_tag_ids, ["tag-entry-1", "tag-entry-2"]);
     await tagPage.locator("#submit-button").click();
     await tagPage.waitForFunction(() => document.querySelector("#submit-button").disabled === false);
     assert.equal(batchSubmissions.at(-1).prompt_mode, undefined);
@@ -706,12 +683,8 @@ async function main() {
     await tagPage.locator('[data-select-tag="tag-entry-1"]').check();
     await tagPage.locator('[data-tag-group-open="tag-group-2"] summary').click();
     await tagPage.locator('[data-select-tag="tag-entry-2"]').check();
-    await Promise.all([
-      tagPage.waitForResponse(response => response.url().endsWith("/api/prompts/preview")),
-      tagPage.locator("#preview-button").click(),
-    ]);
-    assert.deepEqual(tagPreviewRequests.at(-1).body, { prompt: "[ACTION]", negative: "" });
-    assert.deepEqual(tagPreviewRequests.at(-1).selected_tag_ids, ["tag-entry-1", "tag-entry-2"]);
+    assert.deepEqual(await tagPage.evaluate(() => generateBody()), { prompt: "[ACTION]", negative: "" });
+    assert.deepEqual(await tagPage.evaluate(() => activeSelectedTagIds()), ["tag-entry-1", "tag-entry-2"]);
     await tagPage.locator('.sidebar [data-view="tags"]').click();
     await tagPage.locator("#new-tag-group-button").click();
     await tagPage.locator("#tag-group-name").fill("가장 앞");
@@ -757,11 +730,7 @@ async function main() {
     await tagPage.locator('[data-clear-visible-tag-group="tag-group-3"]').click();
     assert.equal(await tagPage.locator('[data-select-tag="tag-entry-4"]').isChecked(), false);
     assert.equal(await tagPage.locator('[data-select-tag="tag-entry-1"]').isChecked(), true);
-    await Promise.all([
-      tagPage.waitForResponse(response => response.url().endsWith("/api/prompts/preview")),
-      tagPage.locator("#preview-button").click(),
-    ]);
-    assert.deepEqual(tagPreviewRequests.at(-1).selected_tag_ids,
+    assert.deepEqual(await tagPage.evaluate(() => activeSelectedTagIds()),
       ["tag-entry-1", "tag-entry-2", "tag-entry-3"]);
     assert.equal(await tagPage.locator("#tag-entry-key").count(), 0);
     assert.deepEqual(savedTagGroups.map(group => group.tag_key), ["ACTION", "CHR", "ACTION"]);
@@ -796,14 +765,6 @@ async function main() {
     const negativeCharacterGroup = tagPage.locator('[data-tag-group-open="tag-group-2"]');
     if (!(await negativeCharacterGroup.evaluate(details => details.open))) await negativeCharacterGroup.locator("summary").click();
     await tagPage.locator('[data-select-tag="tag-entry-2"]').check();
-    await Promise.all([
-      tagPage.waitForResponse(response => response.url().endsWith("/api/prompts/preview")),
-      tagPage.locator("#preview-button").click(),
-    ]);
-    assert.deepEqual(tagPreviewRequests.at(-1).body, { prompt: "portrait", negative: "[ACTION]" });
-    assert.deepEqual(tagPreviewRequests.at(-1).selected_tag_ids, ["tag-entry-1", "tag-entry-2"]);
-    await tagPage.locator(".preview-negative").waitFor();
-    assert.match(await tagPage.locator(".preview-negative").textContent(), /Negative Prompt.*몬스터 공격.*character A, attacking monster/s);
     const previousMockJobIndex = savedJobs.findIndex(job => job.job_id === "test-job");
     if (previousMockJobIndex >= 0) savedJobs.splice(previousMockJobIndex, 1);
     await tagPage.locator("#submit-button").click();
