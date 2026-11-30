@@ -2,7 +2,7 @@
 
 리소스 모니터링을 펼치고 `VRAM 비우기` 옆의 **⚙ 관리자**에서 운영 DB를 수동 백업·복원할 수 있습니다. 백업별 설명과 실행 이력은 별도 DB에 보관하며, 현재 서버와 Schema version이 같은 백업만 복원할 수 있습니다. 삭제는 확인 후 즉시 실행합니다. 실제 결과물·입력 파일은 백업·복원하지 않으며, 관리자 화면에서 데이터 연결 진단과 저장 공간 현황을 수동 조회할 수 있습니다. [관리자 기능과 데이터 경계](docs/administration.md)를 참고하세요.
 
-ComfyUI API에 Anima 이미지와 DaSiWa MiniMax H3 영상을 bulk로 제출하고, 집 안과 mobile에서 결과물을 확인하는 웹 앱입니다. 기획 결정사항은 [PLAN.md](PLAN.md)에 기록했습니다.
+ComfyUI API에 Anima·MOSS Base·MOSS SFT 이미지와 DaSiWa MiniMax H3 영상을 bulk로 제출하고, 집 안과 mobile에서 결과물을 확인하는 웹 앱입니다. 기획 결정사항은 [PLAN.md](PLAN.md)에 기록했습니다.
 
 제출·작업 상태 확인·취소 전달·리소스 수집 Task는 공통 Supervisor가 감시하고 장애 시 자동 복구합니다. 제출 Queue와 진행 위치를 유지하며, 접수 여부가 불명확한 요청은 자동 재제출하지 않습니다. 인증된 `GET /api/background-tasks`에서 실행·복구 상태를 확인할 수 있습니다. [Background Task 감시와 복구](docs/background_task_supervision.md)를 참고하세요.
 
@@ -37,6 +37,8 @@ reload 시 로그인 session이 초기화되고 제출 중인 작업이 중단�
 ComfyUI는 별도로 실행되어 있어야 합니다. 앱은 `config.toml`의 `comfy.endpoint`로 API 요청을 보내며 기존 ComfyUI의 기동 설정을 변경하지 않습니다.
 
 ## 주요 화면
+
+MOSS Base와 MOSS SFT는 생성·Prompt·LoRA 조합에서 각각 별도의 모델로 선택합니다. 기본값은 1024×1536, 50 Steps, CFG 3이며 모델별 Prompt preset과 LoRA 기본값·조합을 독립 저장합니다. Danbooru 태그, 자연어, JSON Layout Prompt를 모두 지원하고 기존 공통 태그그룹의 `[TAG]` 참조와 Wildcard도 사용할 수 있습니다. JSON에서는 문자열 값 안에서만 태그와 Wildcard를 치환하여 인용부호·계층·BBox 좌표를 보존합니다. 완성된 Prompt는 ComfyUI에서 다시 확장하지 않습니다. 이미지마다 한 장씩 독립 요청을 제출하며 `-----` 구분자에 따른 작업 분리와 생성 입력 복원도 지원합니다.
 
 상단 아래의 서버 자원 영역은 ComfyUI가 실행되는 host의 CPU·RAM·GPU·VRAM을 표시합니다. Desktop에서는 한 줄, 모바일에서는 2×2로 표시하며, 모바일의 상단 장식 문구는 숨깁니다. CPU·GPU는 사용률, RAM·VRAM은 사용량 / 전체 용량(GiB)이며 GPU는 DaSiWa가 반환하는 첫 번째 장비를 기준으로 상세 영역에 이름을 표시합니다. Docker container나 접속 단말의 수치를 사용하지 않습니다.
 

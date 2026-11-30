@@ -1,4 +1,4 @@
-"""지원하는 두 ComfyUI workflow를 요청별로 수정합니다."""
+"""지원하는 ComfyUI workflow를 요청별로 수정합니다."""
 
 from __future__ import annotations
 
@@ -13,8 +13,13 @@ from .output_directories import validate_directory_name
 
 WORKFLOW_FILES = {
     "anima": "AnimaTurboV9/AnimaStandardTurboV9_empty",
+    "moss_base": "MossBase/MossBase_v01",
+    "moss_sft": "MossSFT/MossSFT_v01",
     "minimax_h3": "DasiwaMinimaxH3LoraAV/DasiwaMinimaxH3LoraAV",
 }
+
+IMAGE_WORKFLOW_NAMES = frozenset({"anima", "moss_base", "moss_sft"})
+MOSS_WORKFLOW_NAMES = frozenset({"moss_base", "moss_sft"})
 
 MINIMAX_LORA_NODE_IDENTIFIERS = (
     "2678", "2794", "2795", "2796", "2797", "2798", "2799", "2800", "2801", "2802",
@@ -22,6 +27,8 @@ MINIMAX_LORA_NODE_IDENTIFIERS = (
 
 WORKFLOW_OUTPUT_NAMES = {
     "anima": "%time_%seed",
+    "moss_base": "%time_%seed",
+    "moss_sft": "%time_%seed",
     "minimax_h3": "%date:yyMMdd_HHmmss%_%seed%",
 }
 
@@ -192,6 +199,83 @@ def prepare_anima(
     update_ui_widget(metadata_workflow, "13", "path", output_directory)
     update_ui_widget(metadata_workflow, "13", "filename", output_name)
     update_ui_widget(metadata_workflow, "13", "time_format", save_inputs["time_format"])
+    return request_workflow, metadata_workflow
+
+
+def moss_execution_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """MOSS의 기본 옵션을 채우고 해상도와 sampling 숫자 범위를 검증합니다."""
+
+    normalized_settings = {"width": 1024, "height": 1536, "steps": 50, "cfg": 3, **settings}
+    for setting_name in ("width", "height", "steps"):
+        try:
+            numeric_value = float(normalized_settings[setting_name])
+        except (TypeError, ValueError, OverflowError) as exception:
+            raise ValueError("MOSS 해상도와 Steps는 양의 정수여야 합니다.") from exception
+        if not math.isfinite(numeric_value) or not numeric_value.is_integer() or numeric_value <= 0:
+            raise ValueError("MOSS 해상도와 Steps는 양의 정수여야 합니다.")
+        normalized_settings[setting_name] = int(numeric_value)
+    if normalized_settings["width"] % 16 or normalized_settings["height"] % 16:
+        raise ValueError("MOSS 해상도는 16의 양수 배수여야 합니다.")
+    try:
+        normalized_settings["cfg"] = float(normalized_settings["cfg"])
+    except (TypeError, ValueError, OverflowError) as exception:
+        raise ValueError("MOSS CFG는 0 이상의 유한한 숫자여야 합니다.") from exception
+    if not math.isfinite(normalized_settings["cfg"]) or normalized_settings["cfg"] < 0:
+        raise ValueError("MOSS CFG는 0 이상의 유한한 숫자여야 합니다.")
+    normalized_settings.pop("batch_size", None)
+    return normalized_settings
+
+
+def prepare_moss(
+    api_workflow: dict[str, Any], ui_workflow: dict[str, Any],
+    positive_prompt: str, negative_prompt: str, settings: dict[str, Any],
+    selected_loras: list[dict[str, Any]], output_stem: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """MOSS Base/SFT의 원문 Prompt, sampling, LoRA와 저장 경로를 함께 적용합니다."""
+
+    request_workflow = copy.deepcopy(api_workflow)
+    metadata_workflow = copy.deepcopy(ui_workflow)
+    normalized_settings = moss_execution_settings(settings)
+    width = normalized_settings["width"]
+    height = normalized_settings["height"]
+    steps = normalized_settings["steps"]
+    cfg = normalized_settings["cfg"]
+    for node_identifier, prompt_text in (("3", positive_prompt), ("4", negative_prompt)):
+        request_workflow[node_identifier]["inputs"]["value"] = prompt_text
+        update_ui_widget(metadata_workflow, node_identifier, "value", prompt_text)
+    sampling_values = {"seed": int(settings.get("seed", 42)), "steps": steps, "cfg": cfg}
+    request_workflow["24"]["inputs"].update(sampling_values)
+    for setting_name, setting_value in sampling_values.items():
+        update_ui_widget(metadata_workflow, "24", setting_name, setting_value)
+    for node_identifier, dimension in (("45", width), ("48", height), ("51", 1)):
+        request_workflow[node_identifier]["inputs"]["value"] = dimension
+        update_ui_widget(metadata_workflow, node_identifier, "value", dimension)
+
+    lora_entries = []
+    for selected_lora in selected_loras:
+        model_strength = float(selected_lora.get("strength", 1))
+        clip_strength = float(selected_lora.get("clip_strength", model_strength))
+        lora_entries.append({
+            "name": str(selected_lora["name"]), "strength": model_strength,
+            "clipStrength": clip_strength, "active": True,
+            "expanded": clip_strength != model_strength, "selected": False, "locked": False,
+        })
+    lora_text = " ".join(
+        f"<lora:{entry['name']}:{entry['strength']}:{entry['clipStrength']}>" for entry in lora_entries
+    )
+    request_workflow["5"]["inputs"].update({"loras": {"__value__": lora_entries}, "text": lora_text})
+    metadata_loras = copy.deepcopy(lora_entries)
+    for metadata_lora in metadata_loras:
+        if metadata_lora["clipStrength"] == 0 and metadata_lora["strength"] != 0:
+            metadata_lora["clipStrength"] = "0"
+    update_ui_widget(metadata_workflow, "5", "loras", metadata_loras)
+    update_ui_widget(metadata_workflow, "5", "text", lora_text)
+
+    output_directory, output_name = validate_output_stem(output_stem).rsplit("/", 1)
+    save_values = {"path": output_directory, "filename": output_name, "time_format": "%y%m%d_%H%M%S", "embed_workflow": True}
+    request_workflow["13"]["inputs"].update(save_values)
+    for setting_name, setting_value in save_values.items():
+        update_ui_widget(metadata_workflow, "13", setting_name, setting_value)
     return request_workflow, metadata_workflow
 
 

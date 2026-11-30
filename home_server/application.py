@@ -33,6 +33,7 @@ from .database import Database, current_timestamp
 from .image_dimension_cache import ImageDimensionCache
 from .logging_setup import configure_application_logging, shutdown_application_logging
 from .minimax_inputs import inspect_input_images, prepare_input_canvas, remove_input_snapshots, snapshot_input_images
+from .moss_prompts import parse_moss_json_prompt, populate_moss_wildcards, resolve_moss_prompts
 from .output_catalog import OutputCatalog
 from .output_directories import create_output_directory, list_output_directories, resolve_output_directory
 from .output_listing import MEDIA_EXTENSIONS, VIDEO_OUTPUT_EXTENSIONS
@@ -58,8 +59,9 @@ from .thumbnail_cache import PREVIEW_IMAGE_EXTENSIONS, PREVIEW_SIZE, ThumbnailCa
 from .video_encoding import VideoEncodingError
 from .video_preview_cache import VideoPreviewCache, VideoPreviewQueueFull
 from .workflows import (
-    WORKFLOW_OUTPUT_NAMES, load_workflows, minimax_execution_settings, prepare_anima,
-    prepare_minimax, validate_minimax_loras,
+    IMAGE_WORKFLOW_NAMES, MOSS_WORKFLOW_NAMES, WORKFLOW_FILES, WORKFLOW_OUTPUT_NAMES,
+    load_workflows, minimax_execution_settings, moss_execution_settings, prepare_anima,
+    prepare_minimax, prepare_moss, validate_minimax_loras,
 )
 
 
@@ -374,7 +376,7 @@ class LoraPresetInput(BaseModel):
     """Workflow별 LoRA 조합 preset의 이름과 구성 항목을 검증합니다."""
 
     name: str = Field(min_length=1, max_length=120)
-    workflow: Literal["anima", "minimax_h3"]
+    workflow: Literal["anima", "moss_base", "moss_sft", "minimax_h3"]
     loras: list[LoraPresetSelectionInput] = Field(min_length=1, max_length=100)
 
     @field_validator("name", mode="before")
@@ -401,7 +403,7 @@ class LoraPresetInput(BaseModel):
         """해당 workflow에서 사용하는 강도만 저장할 snapshot으로 반환합니다."""
 
         included_fields = {"name", "strength"}
-        if self.workflow == "anima":
+        if self.workflow in IMAGE_WORKFLOW_NAMES:
             included_fields.add("clip_strength")
         else:
             included_fields.update({"video_strength", "audio_strength"})
@@ -685,8 +687,10 @@ def prepare_batch_requests(
             request_settings["resolution_mode"] = resolution_mode
             if resolution_mode == "automatic":
                 request_settings.update({"width": reference_image["width"], "height": reference_image["height"]})
-        if payload.workflow == "anima":
+        if payload.workflow in IMAGE_WORKFLOW_NAMES:
             request_settings.pop("batch_size", None)
+            if payload.workflow in MOSS_WORKFLOW_NAMES:
+                request_settings = moss_execution_settings(request_settings)
         else:
             minimax_execution_settings(request_settings)
         job_id = uuid.uuid4().hex[:12]
@@ -775,8 +779,8 @@ def store_favorite_request(server: HomeServer, favorite: dict[str, Any], payload
         if selected_identifiers - {tag["tag_id"] for tag in candidates}:
             raise ValueError("보관된 태그 후보에서 선택해 주세요.")
         candidates = [tag for tag in candidates if tag["tag_id"] in selected_identifiers]
-    prompt_text = anima_prompt(payload.body) if payload.workflow == "anima" else minimax_prompt_template(payload.body)
-    negative_text = anima_negative_prompt(payload.body) if payload.workflow == "anima" else ""
+    prompt_text = anima_prompt(payload.body) if payload.workflow in IMAGE_WORKFLOW_NAMES else minimax_prompt_template(payload.body)
+    negative_text = anima_negative_prompt(payload.body) if payload.workflow in IMAGE_WORKFLOW_NAMES else ""
     if payload.restore_mode == "source":
         validate_tag_selection(prompt_text + "\n" + negative_text, candidates)
     settings = {**favorite["resolved"]["settings"], **payload.settings}
@@ -1093,14 +1097,17 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     def save_preset(payload: PresetInput):
         """Prompt preset의 새 버전을 저장합니다."""
 
-        if payload.workflow not in {"anima", "minimax_h3"}:
+        if payload.workflow not in WORKFLOW_FILES:
             raise HTTPException(422, "지원하지 않는 workflow입니다.")
         body = dict(payload.body)
         try:
             if payload.workflow == "minimax_h3":
                 minimax_prompt_template(body)
             else:
-                split_anima_prompt_sections(body)
+                prompt_sections = split_anima_prompt_sections(body)
+                if payload.workflow in MOSS_WORKFLOW_NAMES:
+                    for section_body in prompt_sections:
+                        parse_moss_json_prompt(section_body["prompt"])
                 body = {"prompt": body["prompt"], "negative": body.get("negative", "")}
         except ValueError as exception:
             raise HTTPException(422, str(exception)) from exception
@@ -1238,7 +1245,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     async def save_lora_profile(payload: LoraProfileInput):
         """선택한 LoRA의 workflow별 기본 강도를 저장합니다."""
 
-        if payload.workflow not in {"anima", "minimax_h3"}:
+        if payload.workflow not in WORKFLOW_FILES:
             raise HTTPException(422, "지원하지 않는 workflow입니다.")
         available_loras = await server.comfy.list_loras()
         if payload.name not in available_loras:
@@ -1311,12 +1318,12 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
             server.submission_worker.ensure_accepting()
         except RuntimeError as exception:
             raise HTTPException(503, str(exception)) from exception
-        if payload.workflow not in {"anima", "minimax_h3"}:
+        if payload.workflow not in WORKFLOW_FILES:
             raise HTTPException(422, "지원하지 않는 workflow입니다.")
         if payload.workflow == "minimax_h3" and not (payload.upload_ids or payload.output_ids):
             raise HTTPException(422, "MiniMax에는 입력 이미지가 필요합니다.")
-        if payload.workflow == "anima" and (payload.upload_ids or payload.output_ids):
-            raise HTTPException(422, "Anima는 현재 입력 이미지를 사용하지 않습니다.")
+        if payload.workflow in IMAGE_WORKFLOW_NAMES and (payload.upload_ids or payload.output_ids):
+            raise HTTPException(422, "이미지 생성 workflow는 현재 입력 이미지를 사용하지 않습니다.")
         if payload.upload_ids and payload.output_ids:
             raise HTTPException(422, "업로드 입력과 서버 이미지 입력은 함께 제출할 수 없습니다.")
         if any(not re.fullmatch(r"[0-9a-f]{32}", upload_id) for upload_id in payload.upload_ids):
@@ -1333,6 +1340,10 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 validate_minimax_loras(payload.loras)
             else:
                 prompt_sections = split_anima_prompt_sections(payload.body)
+                if payload.workflow in MOSS_WORKFLOW_NAMES:
+                    moss_execution_settings(payload.settings)
+                    for section_body in prompt_sections:
+                        parse_moss_json_prompt(section_body["prompt"])
                 selected_tags = await asyncio.to_thread(
                     selected_anima_prompt_section_tags, server.database, payload.selected_tag_ids, prompt_sections,
                 )
@@ -2130,15 +2141,18 @@ async def _submit_requests(server: HomeServer, batch: SubmissionBatch) -> None:
                 negative_selected_path = saved_resolved.get("negative_selected_path", [])
                 wildcard_seed = saved_resolved.get("wildcard_seed")
                 tag_seed = saved_resolved.get("tag_seed")
-            elif request["workflow"] == "anima":
+            elif request["workflow"] in IMAGE_WORKFLOW_NAMES:
                 wildcard_seed = secrets.randbelow(2**31)
                 tag_seed = wildcard_seed
                 prompt_template, negative_template, selected_path, negative_selected_path = await complete_thread_call(
-                    resolve_anima_prompts,
+                    resolve_moss_prompts if request["workflow"] in MOSS_WORKFLOW_NAMES else resolve_anima_prompts,
                     detail["body"], detail["selected_tags"], wildcard_seed,
                 )
                 server.submission_worker.progress("resolving_wildcards", timeout_seconds=300)
-                prompt_text = await server.comfy.populate_wildcards(prompt_template, wildcard_seed)
+                if request["workflow"] in MOSS_WORKFLOW_NAMES:
+                    prompt_text = await populate_moss_wildcards(server.comfy, prompt_template, wildcard_seed)
+                else:
+                    prompt_text = await server.comfy.populate_wildcards(prompt_template, wildcard_seed)
                 negative_text = await server.comfy.populate_wildcards(
                     negative_template, wildcard_seed,
                 )
@@ -2158,12 +2172,12 @@ async def _submit_requests(server: HomeServer, batch: SubmissionBatch) -> None:
                 request_workflow = style_prepared["prepared_graph"]
                 metadata_workflow = style_prepared["metadata_workflow"]
                 request_settings = style_prepared["settings"]
-            elif request["workflow"] == "anima":
+            elif request["workflow"] in IMAGE_WORKFLOW_NAMES:
                 api_workflow, ui_workflow = workflow_templates[request["workflow"]]
                 request_settings = dict(detail["settings"])
                 request_settings["seed"] = detail["favorite_seed"] if "favorite_seed" in detail else secrets.randbelow(2**31)
                 request_workflow, metadata_workflow = await complete_thread_call(
-                    prepare_anima,
+                    prepare_moss if request["workflow"] in MOSS_WORKFLOW_NAMES else prepare_anima,
                     api_workflow, ui_workflow, prompt_text, negative_text,
                     request_settings, detail["loras"], request["output_stem"],
                 )
@@ -2397,7 +2411,7 @@ async def _monitor_requests(server: HomeServer) -> None:
 def _history_output_paths(server: HomeServer, record: dict[str, Any], workflow: str) -> list[str]:
     """Saver의 실제 출력 경로를 history에서 읽고 관리 폴더 내부인지 검증합니다."""
 
-    saver_identifier = "13" if workflow == "anima" else "2568"
+    saver_identifier = "13" if workflow in IMAGE_WORKFLOW_NAMES else "2568"
     saver_outputs = record.get("outputs", {}).get(saver_identifier, {})
     output_paths = []
     managed_folder_name = server.config.managed_output_directory.name

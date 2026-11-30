@@ -824,6 +824,7 @@ function resetGenerationWorkflow(workflow) {
   applicationState.currentBody = { prompt: "", negative: "" };
   applicationState.selectedLoras = [];
   applicationState.selectedTagIds.clear();
+  if (isImageWorkflow(workflow)) restoreGenerationSettings(workflow, {});
   for (const identifier of ["generate-anima-prompt", "generate-negative", "generate-minimax-prompt"])
     element(identifier).value = "";
   element("generation-lora-preset-form").classList.add("hidden");
@@ -860,7 +861,7 @@ function isManagerNavigationValid(navigationState) {
   const promptNavigation = navigationState.promptNavigation;
   if (promptNavigation) {
     if (!["list", "detail"].includes(promptNavigation.pane) || !["edit", "history"].includes(promptNavigation.tab) ||
-        !["anima", "minimax_h3"].includes(promptNavigation.workflow)) return false;
+        !isSupportedWorkflow(promptNavigation.workflow)) return false;
     for (const field of ["presetId", "contextId"]) {
       if (promptNavigation[field] !== null && typeof promptNavigation[field] !== "string") return false;
     }
@@ -1023,19 +1024,20 @@ async function loadSystemResources() {
 
 /** Workflow별 입력 영역을 전환합니다. */
 function updateWorkflowOptions() {
-  const isAnima = element("generate-workflow").value === "anima";
-  element("anima-prompt-fields").classList.toggle("hidden", !isAnima);
-  element("minimax-prompt-fields").classList.toggle("hidden", isAnima);
+  const usesImageWorkflow = isImageWorkflow(element("generate-workflow").value);
+  document.querySelector('label[for="generate-anima-prompt"]').textContent = `${workflowDisplayName(element("generate-workflow").value)} Prompt`;
+  element("anima-prompt-fields").classList.toggle("hidden", !usesImageWorkflow);
+  element("minimax-prompt-fields").classList.toggle("hidden", usesImageWorkflow);
   element("generate-tag-fields").classList.remove("hidden");
-  element("anima-options").classList.toggle("hidden", !isAnima);
-  element("minimax-options").classList.toggle("hidden", isAnima);
-  element("minimax-input-fields").classList.toggle("hidden", isAnima);
-  element("minimax-submit-summary").classList.toggle("hidden", isAnima);
-  element("generate-count-field").classList.toggle("hidden", !isAnima);
-  element("generate-count").disabled = !isAnima;
+  element("anima-options").classList.toggle("hidden", !usesImageWorkflow);
+  element("minimax-options").classList.toggle("hidden", usesImageWorkflow);
+  element("minimax-input-fields").classList.toggle("hidden", usesImageWorkflow);
+  element("minimax-submit-summary").classList.toggle("hidden", usesImageWorkflow);
+  element("generate-count-field").classList.toggle("hidden", !usesImageWorkflow);
+  element("generate-count").disabled = !usesImageWorkflow;
   element("lora-step").textContent = "03";
   element("workflow-options-step").textContent = "04";
-  element("generate-tag-description").textContent = isAnima
+  element("generate-tag-description").textContent = usesImageWorkflow
     ? "Prompt·Negative Prompt의 [TAG]와 선택한 항목의 하위 [TAG]를 가진 그룹을 표시합니다. 같은 참조 태그의 선택 항목은 함께 추첨됩니다."
     : "Prompt의 [TAG]와 선택한 항목의 하위 [TAG]를 가진 그룹을 표시합니다. 이미지마다 독립 추첨하고 같은 참조 태그의 선택 항목은 함께 추첨됩니다.";
   renderLoraPresetList();
@@ -1080,10 +1082,11 @@ function updateAnimaResolutionOptions() {
 
 /** Prompt 편집 화면에서 Workflow별 입력 form을 전환합니다. */
 function updatePresetWorkflowOptions() {
-  const isAnima = element("preset-workflow").value === "anima";
-  element("preset-anima-fields").classList.toggle("hidden", !isAnima);
-  element("preset-minimax-fields").classList.toggle("hidden", isAnima);
-  element("preset-form-description").textContent = isAnima
+  const usesImageWorkflow = isImageWorkflow(element("preset-workflow").value);
+  document.querySelector('label[for="preset-anima-prompt"]').textContent = `${workflowDisplayName(element("preset-workflow").value)} Prompt`;
+  element("preset-anima-fields").classList.toggle("hidden", !usesImageWorkflow);
+  element("preset-minimax-fields").classList.toggle("hidden", usesImageWorkflow);
+  element("preset-form-description").textContent = usesImageWorkflow
     ? "태그 참조가 포함된 Prompt 텍스트를 버전으로 저장합니다."
     : "MiniMax의 [TAG] 참조를 포함한 원본 Prompt를 버전으로 저장합니다.";
 }
@@ -1166,7 +1169,7 @@ function renderPromptManagerList() {
   });
   list.innerHTML = filteredPresets.length ? filteredPresets.map(preset => {
     const selected = promptEditorState.selectedPresetId === preset.preset_id;
-    const workflowLabel = preset.workflow === "anima" ? "Anima Turbo V9" : "MiniMax H3";
+    const workflowLabel = workflowDisplayName(preset.workflow);
     return `<article class="prompt-list-row"${selected ? ' aria-current="true"' : ""}>
       <button type="button" class="prompt-list-open" data-load-preset="${escapeHtml(preset.preset_id)}"${promptEditorState.saving ? " disabled" : ""}>
         <strong>${escapeHtml(preset.name)}</strong><small>${workflowLabel} · v${preset.version}${selected ? " · 편집 대상" : ""}</small>
@@ -1342,7 +1345,7 @@ function renderPromptVersionHistory() {
   element("preset-preview-title").textContent = `${preset.name} · v${preview.version}`;
   element("preset-preview-prompt").textContent = preview.body.prompt || "";
   element("preset-preview-negative").textContent = preview.body.negative || "";
-  element("preset-preview-negative-section").classList.toggle("hidden", preset.workflow !== "anima");
+  element("preset-preview-negative-section").classList.toggle("hidden", !isImageWorkflow(preset.workflow));
 }
 
 /** 선택한 Prompt의 버전을 불러오고 늦게 도착한 다른 대상의 응답은 버립니다. */
@@ -1478,9 +1481,9 @@ function animaPromptSections(promptText) {
 function updateGenerationSubmitButtonLabel() {
   const submitButton = element("submit-button");
   if (submitButton.disabled) return;
-  const isAnima = element("generate-workflow").value === "anima";
+  const usesImageWorkflow = isImageWorkflow(element("generate-workflow").value);
   const usesFavoriteRestoration = Boolean(requestFavoriteState.restoration);
-  if (!isAnima || usesFavoriteRestoration) {
+  if (!usesImageWorkflow || usesFavoriteRestoration) {
     submitButton.textContent = "작업 제출";
     return;
   }
@@ -1503,11 +1506,14 @@ function missingRequiredTagKeys(requiredKeys = requiredTagKeys()) {
   return missingKeys;
 }
 
-/** 일반 Anima 생성의 전체 Prompt와 태그 선택을 서버 호출 전에 검사합니다. */
+/** 이미지 생성의 전체 Prompt와 태그 선택을 서버 호출 전에 검사합니다. */
 function validateAnimaPromptSubmission() {
-  if (element("generate-workflow").value !== "anima" || requestFavoriteState.restoration) return;
-  if (!animaPromptSections(element("generate-anima-prompt").value).length)
-    throw new Error("Anima Prompt를 입력해 주세요.");
+  if (!isImageWorkflow(element("generate-workflow").value) || requestFavoriteState.restoration) return;
+  if (!animaPromptSections(element("generate-anima-prompt").value).length) {
+    const workflow = element("generate-workflow").value;
+    const promptLabel = workflow === "anima" ? "Anima" : workflowDisplayName(workflow);
+    throw new Error(`${promptLabel} Prompt를 입력해 주세요.`);
+  }
   const missingKeys = missingRequiredTagKeys();
   if (missingKeys.length)
     throw new Error(`${missingKeys.map(tagKey => `[${tagKey}]`).join(", ")} 태그 항목을 선택해 주세요.`);
@@ -1550,7 +1556,7 @@ function requiredTagKeys() {
   const visitedTagIds = new Set();
   const currentBody = generateBody();
   const pendingTexts = [currentBody.prompt];
-  if (element("generate-workflow").value === "anima") pendingTexts.push(currentBody.negative || "");
+  if (isImageWorkflow(element("generate-workflow").value)) pendingTexts.push(currentBody.negative || "");
   while (pendingTexts.length) {
     const templateText = pendingTexts.shift();
     for (const match of templateText.matchAll(/\[([A-Z][A-Z0-9_]*)\]/g)) {
@@ -1586,7 +1592,7 @@ function renderGenerateTagGroups() {
   const container = element("generate-tag-groups");
   const requiredKeys = requiredTagKeys();
   if (!requiredKeys.size) {
-    element("tag-selection-status").textContent = element("generate-workflow").value === "anima"
+    element("tag-selection-status").textContent = isImageWorkflow(element("generate-workflow").value)
       ? "Prompt와 Negative Prompt에 [TAG] 참조가 없습니다. 태그 선택이 필요하지 않습니다."
       : "Prompt에 [TAG] 참조가 없습니다. 태그 선택이 필요하지 않습니다.";
     container.innerHTML = "";
@@ -2112,14 +2118,14 @@ async function refreshLoras() {
 
 /** 선택한 LoRA 카드의 공통 편집 UI를 구성합니다. */
 function loraCardsMarkup(selectedLoras, workflow, showProfileSave) {
-  const isAnima = workflow === "anima";
+  const usesImageWorkflow = isImageWorkflow(workflow);
   return selectedLoras
     .map(
       (lora, index) => `
     <div class="selected-lora" data-lora-index="${index}"><div><strong>${escapeHtml(lora.name)}</strong>${showProfileSave ? `<button class="text-button lora-save-button" data-save-lora="${index}" type="button">이 강도를 기본값으로 저장</button>` : ""}${applicationState.loraCatalogAvailable && !applicationState.availableLoras.includes(lora.name) ? '<span class="missing-lora">ComfyUI에서 찾을 수 없는 LoRA</span>' : ""}</div>
     <label>STR<input data-lora-field="strength" type="number" step="0.05" value="${escapeHtml(lora.strength)}"></label>
-    <label title="${isAnima ? "CLIP 강도" : "영상 LoRA multiplier: STR × VIS"}">${isAnima ? "CLIP" : "VIS"}<input data-lora-field="${isAnima ? "clip_strength" : "video_strength"}" type="number" ${isAnima ? "" : 'min="0" max="5"'} step="0.05" value="${escapeHtml(isAnima ? lora.clip_strength : lora.video_strength)}"></label>
-    ${isAnima ? "<span></span>" : `<label class="audio-strength" title="음성 LoRA multiplier: STR × AUDIO">AUDIO<input data-lora-field="audio_strength" type="number" min="0" max="5" step="0.05" value="${escapeHtml(lora.audio_strength)}"></label>`}
+    <label title="${usesImageWorkflow ? "CLIP 강도" : "영상 LoRA multiplier: STR × VIS"}">${usesImageWorkflow ? "CLIP" : "VIS"}<input data-lora-field="${usesImageWorkflow ? "clip_strength" : "video_strength"}" type="number" ${usesImageWorkflow ? "" : 'min="0" max="5"'} step="0.05" value="${escapeHtml(usesImageWorkflow ? lora.clip_strength : lora.video_strength)}"></label>
+    ${usesImageWorkflow ? "<span></span>" : `<label class="audio-strength" title="음성 LoRA multiplier: STR × AUDIO">AUDIO<input data-lora-field="audio_strength" type="number" min="0" max="5" step="0.05" value="${escapeHtml(lora.audio_strength)}"></label>`}
     <button class="icon-button" data-remove-lora="${index}" title="LoRA 제거">×</button></div>`,
     )
     .join("");
@@ -2136,7 +2142,7 @@ function renderSelectedLoras() {
 function normalizeLoraEntries(selectedLoras, workflow) {
   return selectedLoras.map((lora) => {
     const entry = { name: lora.name, strength: Number(lora.strength ?? 1) };
-    if (workflow === "anima") entry.clip_strength = Number(lora.clip_strength ?? 1);
+    if (isImageWorkflow(workflow)) entry.clip_strength = Number(lora.clip_strength ?? 1);
     else {
       entry.video_strength = Number(lora.video_strength ?? 1);
       entry.audio_strength = Number(lora.audio_strength ?? 1);
@@ -2222,7 +2228,7 @@ function loraPresetSourceMarkup(source) {
 /** 저장된 LoRA preset의 기존 편집·복사·삭제 동작에 출처와 원본 이동만 덧붙입니다. */
 function loraPresetRowMarkup(preset) {
   const source = preset.style_source;
-  const modelName = source ? source.model_identifier.replace(/\\/g, "/").split("/").at(-1) : preset.workflow === "anima" ? "Anima Turbo V9" : "MiniMax H3";
+  const modelName = source ? source.model_identifier.replace(/\\/g, "/").split("/").at(-1) : workflowDisplayName(preset.workflow);
   const sourceLabel = source ? `<span class="lora-preset-source-badge">스타일 구성 · 자동 등록</span>` : "";
   const identity = source ? `세대${String(source.generation_number).padStart(3, "0")} · 조합${String(source.combination_number).padStart(2, "0")} · ` : "";
   const sourceAction = source?.source_available
@@ -2409,7 +2415,7 @@ async function deleteLoraPreset(presetId) {
 
 /** Workflow 설정값을 요청 형식으로 만듭니다. */
 function generationSettings() {
-  if (element("generate-workflow").value === "anima") {
+  if (isImageWorkflow(element("generate-workflow").value)) {
     return {
       width: Number(element("anima-width").value),
       height: Number(element("anima-height").value),
@@ -2565,7 +2571,7 @@ function renderJobInputPicker(rebuildContents = true) {
   element("job-input-confirm").disabled = pickerState.loading || Boolean(pickerState.error) || !pickerState.job || selectedCount < 1 || selectedCount > 100;
   if (!rebuildContents) return;
   element("job-input-jobs").innerHTML = pickerState.jobs.map(job =>
-    `<li><button class="button subtle" type="button" data-pick-input-job="${escapeHtml(job.job_id)}" ${pickerState.loading ? "disabled" : ""}>${escapeHtml(job.description || "설명 없음")}<br>${escapeHtml(job.workflow)} · ${escapeHtml(formatKoreanTimestamp(job.created_at))} · 이미지 ${job.image_count}장<br>${escapeHtml(job.job_id)}</button></li>`).join("");
+    `<li><button class="button subtle" type="button" data-pick-input-job="${escapeHtml(job.job_id)}" ${pickerState.loading ? "disabled" : ""}>${escapeHtml(job.description || "설명 없음")}<br>${escapeHtml(workflowDisplayName(job.workflow))} · ${escapeHtml(formatKoreanTimestamp(job.created_at))} · 이미지 ${job.image_count}장<br>${escapeHtml(job.job_id)}</button></li>`).join("");
   element("job-input-images").innerHTML = pickerState.images.map(image =>
     `<label class="input-image-card"><img src="/api/outputs/preview/${encodedOutputPath(image.path)}" loading="lazy" alt="" /><input type="checkbox" data-pick-job-input="${image.output_id}" aria-label="${escapeHtml(image.name)} 포함" ${pickerState.selectedImageIds.has(image.output_id) ? "checked" : ""} /><span>${escapeHtml(image.path)}</span></label>`).join("");
 }
@@ -2683,7 +2689,7 @@ function bindJobInputPickerEvents() {
 async function submitBatch() {
   validateAnimaPromptSubmission();
   const workflow = element("generate-workflow").value;
-  if (workflow === "anima" && !requestFavoriteState.restoration && !element("generate-count").checkValidity())
+  if (isImageWorkflow(workflow) && !requestFavoriteState.restoration && !element("generate-count").checkValidity())
     throw new Error("프롬프트당 생성 장수는 1~100 사이의 정수로 입력해 주세요.");
   if (applicationState.selectedLoras.length) {
     validateLoraEntries(applicationState.selectedLoras, workflow);
@@ -2716,7 +2722,7 @@ async function submitBatch() {
         folder_id: element("job-history-folder").value || null,
         body: generateBody(),
         selected_tag_ids: restoration ? [...restoration.selectedTagIds] : activeSelectedTagIds(),
-        count: workflow === "anima" ? Number(element("generate-count").value) : 1,
+        count: isImageWorkflow(workflow) ? Number(element("generate-count").value) : 1,
         settings: generationSettings(),
         loras: applicationState.selectedLoras,
         prompt_preset_id: applicationState.currentPresetId,
@@ -3021,7 +3027,7 @@ function matchingJobPromptPreset(workflow, jobInputs) {
   const originalBody = jobInputs.body;
   const matchingPresets = candidatePresets.filter((candidate) =>
     candidate.body.prompt === originalBody.prompt &&
-    (workflow !== "anima" || (candidate.body.negative || "") === (originalBody.negative || "")),
+    (!isImageWorkflow(workflow) || (candidate.body.negative || "") === (originalBody.negative || "")),
   );
   return matchingPresets.length === 1 ? matchingPresets[0] : null;
 }
@@ -3049,9 +3055,9 @@ function matchingJobLoraPreset(workflow, jobInputs) {
 
 /** 기록된 옵션을 채우고 목록에 없는 Anima 해상도는 사용자 지정으로 표시합니다. */
 function restoreGenerationSettings(workflow, settings) {
-  if (workflow === "anima") {
-    const width = Number(settings.width ?? element("anima-width").defaultValue);
-    const height = Number(settings.height ?? element("anima-height").defaultValue);
+  if (isImageWorkflow(workflow)) {
+    const width = Number(settings.width ?? imageWorkflowDefaults(workflow).width);
+    const height = Number(settings.height ?? imageWorkflowDefaults(workflow).height);
     let matchingRatio = "custom";
     for (const [aspectRatio, resolutions] of Object.entries(ANIMA_RESOLUTIONS)) {
       if (resolutions.some(([candidateWidth, candidateHeight]) => candidateWidth === width && candidateHeight === height)) {
@@ -3064,8 +3070,8 @@ function restoreGenerationSettings(workflow, settings) {
     if (matchingRatio !== "custom") element("anima-resolution").value = `${width}x${height}`;
     element("anima-width").value = width;
     element("anima-height").value = height;
-    element("anima-steps").value = settings.steps ?? element("anima-steps").defaultValue;
-    element("anima-cfg").value = settings.cfg ?? element("anima-cfg").defaultValue;
+    element("anima-steps").value = settings.steps ?? imageWorkflowDefaults(workflow).steps;
+    element("anima-cfg").value = settings.cfg ?? imageWorkflowDefaults(workflow).cfg;
     return;
   }
   for (const [inputIdentifier, settingKey] of [
@@ -3092,7 +3098,7 @@ async function restoreJobGeneration(jobIdentifier) {
   try {
     const job = await apiRequest(`/api/jobs/${encodeURIComponent(jobIdentifier)}/inputs`);
     const jobInputs = job?.inputs;
-    if (!job || !["anima", "minimax_h3"].includes(job.workflow) || typeof jobInputs?.body?.prompt !== "string")
+    if (!job || !isSupportedWorkflow(job.workflow) || typeof jobInputs?.body?.prompt !== "string")
       throw new Error("이 작업에는 복원할 원본 Prompt 기록이 없습니다.");
     const [currentPresets, currentLoraPresets, currentTags] = await Promise.all([
       apiRequest("/api/presets"), apiRequest("/api/loras/presets"), apiRequest("/api/tags"),
@@ -3123,7 +3129,7 @@ async function restoreJobGeneration(jobIdentifier) {
     renderGenerateTagGroups();
     renderTagManager();
     restoreGenerationSettings(job.workflow, jobInputs.settings || {});
-    element("generate-count").value = job.workflow === "anima" ? job.request_count : 1;
+    element("generate-count").value = isImageWorkflow(job.workflow) ? job.request_count : 1;
     element("job-description").value = job.description || "";
     element("job-history-folder").value = job.folder_id || "";
     clearMinimaxInputs(false);
@@ -3155,7 +3161,7 @@ function jobCardMarkup(job, statusNames, openJobIds) {
   const dimensions = formatDimensions(requestSettings.width, requestSettings.height);
   const completedCount = job.status_counts.completed || 0;
   const failedCount = job.status_counts.failed || 0;
-  const countUnit = job.workflow === "anima" ? "장" : "건";
+  const countUnit = isImageWorkflow(job.workflow) ? "장" : "건";
   const progressText = `완료 ${completedCount}/${job.request_count}${countUnit}` +
     (failedCount ? ` · 실패 ${failedCount}` : "") +
     (job.status_counts.cancelled ? ` · 취소 ${job.status_counts.cancelled}` : "") +
@@ -3181,7 +3187,7 @@ function jobCardMarkup(job, statusNames, openJobIds) {
       <div class="job-selection-heading">
         ${selectionCheckbox}
         <div>
-        <h3>${escapeHtml(job.workflow)}${job.workflow === "minimax_h3" ? ` · ${escapeHtml(requestSettings.generation_mode || "FL2VA")} · ${requestSettings.input_scope === "job" ? "작업 결과 일괄" : requestSettings.input_scope === "folder" ? "폴더 일괄" : "이미지 입력"}` : ""} · 작업 ${escapeHtml(job.job_id)}${escapeHtml(promptSectionLabel)}</h3>
+        <h3>${escapeHtml(workflowDisplayName(job.workflow))}${job.workflow === "minimax_h3" ? ` · ${escapeHtml(requestSettings.generation_mode || "FL2VA")} · ${requestSettings.input_scope === "job" ? "작업 결과 일괄" : requestSettings.input_scope === "folder" ? "폴더 일괄" : "이미지 입력"}` : ""} · 작업 ${escapeHtml(job.job_id)}${escapeHtml(promptSectionLabel)}</h3>
         <p>${escapeHtml(formatKoreanTimestamp(job.created_at))} · ${dimensions.ratio} · ${dimensions.resolution} · CFG ${escapeHtml(requestSettings.cfg ?? "—")} · Steps ${escapeHtml(requestSettings.steps ?? "—")} · ${escapeHtml(progressText)} · ${escapeHtml(loraSummary)}</p>
         <p class="job-description"><span class="job-description-text">${job.description ? escapeHtml(job.description) : "(작업 설명 없음)"}</span><button class="job-description-edit" type="button" data-edit-job-description="${escapeHtml(job.job_id)}" aria-label="작업 설명 수정" title="작업 설명 수정" ${jobSelectionIsBusy() ? "disabled" : ""}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 3 5 5-12 12-6 1 1-6Z"></path><path d="m14 5 5 5"></path></svg></button></p>
         <button class="job-folder-location" data-move-job-folder="${escapeHtml(job.job_id)}" type="button" title="분류 변경" ${job.origin === "style" || jobSelectionIsBusy() ? "disabled" : ""}>📁 ${escapeHtml(jobHistoryFolderLabel(job.folder_id))} <span aria-hidden="true">↗</span></button>
@@ -3196,7 +3202,7 @@ function jobCardMarkup(job, statusNames, openJobIds) {
       ${jobHistoryPreviewMarkup(job)}
       <div class="job-prompts" role="button" tabindex="0" data-toggle-job-prompt="${escapeHtml(job.job_id)}" aria-expanded="${promptIsExpanded}" title="${promptIsExpanded ? "카드를 눌러 Prompt 접기" : "카드를 눌러 전체 Prompt 보기"}"><div class="job-detail job-original-prompt"><strong>입력 Prompt</strong> ${escapeHtml(originalPrompt)}</div>${originalNegative ? `<div class="job-detail job-original-negative-prompt"><strong>입력 Negative Prompt</strong> ${escapeHtml(originalNegative)}</div>` : ""}</div>
       <div class="job-actions inline-actions">
-        ${job.workflow === "anima" && completedCount > 0 ? `<button class="button subtle small" data-use-job-input="${escapeHtml(job.job_id)}" ${jobSelectionIsBusy() || applicationState.restoringJobId || element("submit-button").disabled ? "disabled" : ""}>MiniMax 입력으로 사용</button>` : ""}
+        ${isImageWorkflow(job.workflow) && completedCount > 0 ? `<button class="button subtle small" data-use-job-input="${escapeHtml(job.job_id)}" ${jobSelectionIsBusy() || applicationState.restoringJobId || element("submit-button").disabled ? "disabled" : ""}>MiniMax 입력으로 사용</button>` : ""}
         <a class="button subtle small" data-navigation data-show-job-results="${escapeHtml(job.job_id)}" href="${escapeHtml(navigationUrl({ viewName: "outputs", pageNumber: 1, outputFilter: { type: "job", id: job.job_id } }))}">작업 결과 보기</a>
         <button class="button subtle small" data-move-job-outputs="${escapeHtml(job.job_id)}" ${job.origin === "style" || canCancel || jobSelectionIsBusy() || outputSelectionIsBusy() ? "disabled" : ""} ${canCancel ? 'title="생성이 끝난 뒤 결과물을 이동할 수 있습니다."' : ""}>${applicationState.movingJobId === job.job_id ? "파일 이동 중…" : "파일 이동"}</button>
         <button class="button ${job.deletion_protected ? "job-protected" : "subtle"} small" data-toggle-job-protection="${escapeHtml(job.job_id)}" aria-pressed="${Boolean(job.deletion_protected)}" ${jobSelectionIsBusy() ? "disabled" : ""}>${job.deletion_protected ? "보호 해제" : "삭제 보호"}</button>
@@ -4760,7 +4766,7 @@ function bindEvents() {
     });
   }
   element("preset-workflow").addEventListener("change", () => {
-    const previousPrompt = promptEditorState.workflow === "anima"
+    const previousPrompt = isImageWorkflow(promptEditorState.workflow)
       ? element("preset-anima-prompt").value : element("preset-minimax-prompt").value;
     element("preset-anima-prompt").value = previousPrompt;
     element("preset-minimax-prompt").value = previousPrompt;
