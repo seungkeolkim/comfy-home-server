@@ -68,6 +68,7 @@ const applicationState = {
   presetsLoadRevision: 0,
   currentPresetId: null,
   currentPresetVersion: null,
+  currentGenerationWorkflow: "anima",
   currentBody: { prompt: "", negative: "" },
   availableLoras: [],
   loraProfiles: [],
@@ -814,7 +815,7 @@ function initializeNavigationHistory() {
   });
 }
 
-/** Workflow를 바꿀 때 기존 모델의 Prompt와 LoRA 선택을 초기화합니다. */
+/** 입력 유형이 다른 모델로 바꾸거나 요청을 복원할 때 생성 입력을 초기화합니다. */
 function resetGenerationWorkflow(workflow) {
   clearFavoriteRestoration();
   element("generate-workflow").value = workflow;
@@ -828,6 +829,28 @@ function resetGenerationWorkflow(workflow) {
   for (const identifier of ["generate-anima-prompt", "generate-negative", "generate-minimax-prompt"])
     element(identifier).value = "";
   element("generation-lora-preset-form").classList.add("hidden");
+  renderPresetList();
+  updateWorkflowOptions();
+}
+
+/** 같은 이미지 입력을 쓰는 모델 사이에서는 작성 중인 값과 선택을 이어갑니다. */
+function changeGenerationWorkflow(workflow) {
+  const previousWorkflow = applicationState.currentGenerationWorkflow;
+  if (workflow === previousWorkflow) return;
+  if (!isImageWorkflow(previousWorkflow) || !isImageWorkflow(workflow)) {
+    resetGenerationWorkflow(workflow);
+    return;
+  }
+  if (requestFavoriteState.restoration?.mode === "source") {
+    applicationState.selectedTagIds = new Set(requestFavoriteState.restoration.selectedTagIds);
+  }
+  clearFavoriteRestoration();
+  element("generate-workflow").value = workflow;
+  // Preset은 모델별로 저장하므로 입력값을 유지하고 원본과의 연결만 해제합니다.
+  applicationState.currentPresetId = null;
+  applicationState.currentPresetVersion = null;
+  applicationState.currentLoraPresetId = null;
+  applicationState.currentBody = generateBody();
   renderPresetList();
   updateWorkflowOptions();
 }
@@ -1024,8 +1047,10 @@ async function loadSystemResources() {
 
 /** Workflow별 입력 영역을 전환합니다. */
 function updateWorkflowOptions() {
-  const usesImageWorkflow = isImageWorkflow(element("generate-workflow").value);
-  document.querySelector('label[for="generate-anima-prompt"]').textContent = `${workflowDisplayName(element("generate-workflow").value)} Prompt`;
+  const workflow = element("generate-workflow").value;
+  applicationState.currentGenerationWorkflow = workflow;
+  const usesImageWorkflow = isImageWorkflow(workflow);
+  document.querySelector('label[for="generate-anima-prompt"]').textContent = `${workflowDisplayName(workflow)} Prompt`;
   element("anima-prompt-fields").classList.toggle("hidden", !usesImageWorkflow);
   element("minimax-prompt-fields").classList.toggle("hidden", usesImageWorkflow);
   element("generate-tag-fields").classList.remove("hidden");
@@ -4627,7 +4652,7 @@ function bindEvents() {
   bindAdministrationControls();
   element("reload-web-assets-button").addEventListener("click", reloadWebAssets);
   element("generate-workflow").addEventListener("change", () => {
-    resetGenerationWorkflow(element("generate-workflow").value);
+    changeGenerationWorkflow(element("generate-workflow").value);
     runAction(loadLoras);
   });
   element("generate-anima-prompt").addEventListener("input", renderGenerateTagGroups);

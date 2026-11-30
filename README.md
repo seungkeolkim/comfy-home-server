@@ -40,6 +40,8 @@ ComfyUI는 별도로 실행되어 있어야 합니다. 앱은 `config.toml`의 `
 
 MOSS Base와 MOSS SFT는 생성·Prompt·LoRA 조합에서 각각 별도의 모델로 선택합니다. 기본값은 1024×1536, 50 Steps, CFG 3이며 모델별 Prompt preset과 LoRA 기본값·조합을 독립 저장합니다. Danbooru 태그, 자연어, JSON Layout Prompt를 모두 지원하고 기존 공통 태그그룹의 `[TAG]` 참조와 Wildcard도 사용할 수 있습니다. JSON에서는 문자열 값 안에서만 태그와 Wildcard를 치환하여 인용부호·계층·BBox 좌표를 보존합니다. 완성된 Prompt는 ComfyUI에서 다시 확장하지 않습니다. 이미지마다 한 장씩 독립 요청을 제출하며 `-----` 구분자에 따른 작업 분리와 생성 입력 복원도 지원합니다.
 
+생성 화면에서 Anima·MOSS Base·MOSS SFT 사이를 전환하면 Prompt·Negative Prompt·태그 선택·LoRA와 강도·해상도·Steps·CFG·생성 장수·작업 설명·분류를 유지합니다. 모델별 Prompt·LoRA preset의 원본 연결은 해제하고 현재 입력을 직접 작성·구성한 값으로 이어갑니다. MiniMax와 전환할 때는 기존 입력 초기화 동작을 적용합니다.
+
 상단 아래의 서버 자원 영역은 ComfyUI가 실행되는 host의 CPU·RAM·GPU·VRAM을 표시합니다. Desktop에서는 한 줄, 모바일에서는 2×2로 표시하며, 모바일의 상단 장식 문구는 숨깁니다. CPU·GPU는 사용률, RAM·VRAM은 사용량 / 전체 용량(GiB)이며 GPU는 DaSiWa가 반환하는 첫 번째 장비를 기준으로 상세 영역에 이름을 표시합니다. Docker container나 접속 단말의 수치를 사용하지 않습니다.
 
 서버는 설치된 `ComfyUI-DaSiWa-Nodes`의 `/dasiwa/system-monitor`를 2초 간격으로 수집하고 모든 접속자에게 최신 Snapshot을 공유합니다. 브라우저도 작업 상태·상세 영역 펼침·VRAM 해제·화면 표시 여부에 따른 주기 변경 없이 2초 간격으로 조회하며, 로그인 전과 로그아웃 후에는 조회하지 않습니다. 느린 요청은 겹치지 않고 연결 실패나 미지원 지표는 `—`로 표시합니다. DaSiWa 내부 sampling 설정은 변경하지 않습니다.
