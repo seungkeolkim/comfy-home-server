@@ -18,11 +18,20 @@ const outputQueries = [];
 const outputSynchronizationRequests = [];
 const mockOutputFiles = [];
 const previewRequests = [];
-let availableLoras = ["first.safetensors", "second.safetensors"];
+let availableLoras = ["first.safetensors", "second.safetensors", "motion.safetensors"];
 let loraRefreshRequestCount = 0;
 let loraRefreshCompletion = null;
 let loraRefreshFailure = false;
 let lorasAfterRefresh = null;
+
+/** 일반 파일과 영상 전용 파일에 테스트용 모델 metadata를 붙입니다. */
+function classifiedLoraCatalog() {
+  return availableLoras.map(name => ({
+    name, base_model: name === "motion.safetensors" ? "MiniMax H3" : "Anima",
+    model_family: name === "motion.safetensors" ? "minimax_h3" : "anima",
+    compatible_workflows: [name === "motion.safetensors" ? "minimax_h3" : "anima"],
+  }));
+}
 
 /** 브라우저에 실제 앱 파일과 GPU 작업이 없는 독립된 API 응답을 제공합니다. */
 async function handleBrowserRequest(route) {
@@ -135,10 +144,11 @@ async function handleBrowserRequest(route) {
       return;
     }
     if (lorasAfterRefresh) availableLoras = lorasAfterRefresh;
-    response = { files: availableLoras, profiles: [] };
+    response = { files: availableLoras, catalog: classifiedLoraCatalog(), profiles: [] };
   }
   else if (requestPath === "/api/loras") response = {
     files: availableLoras,
+    catalog: classifiedLoraCatalog(),
     profiles: [{ name: "first.safetensors", workflow: "anima", settings: { strength: 0.75, clip_strength: 0.55 } }],
   };
   else if (requestPath === "/api/loras/presets" && method === "GET") response = savedPresets;
@@ -439,14 +449,14 @@ async function main() {
     await page.locator("#new-lora-preset-button").click();
     await page.locator("#lora-preset-workflow").selectOption("minimax_h3");
     await page.locator("#lora-preset-name").fill("Motion combination");
-    await page.locator("#lora-preset-available-files").selectOption("first.safetensors");
+    await page.locator("#lora-preset-available-files").selectOption("motion.safetensors");
     await page.locator("#add-lora-preset-entry-button").click();
     await setCardWeight(page, "lora-preset-selected-files", 0, "strength", 0.7);
     await setCardWeight(page, "lora-preset-selected-files", 0, "video_strength", 0.8);
     await setCardWeight(page, "lora-preset-selected-files", 0, "audio_strength", 0);
     await page.locator("#create-lora-preset-button").click();
     await waitForPreset(page, "preset-3");
-    assert.deepEqual(savedPresets[2].loras[0], { name: "first.safetensors", strength: 0.7, video_strength: 0.8, audio_strength: 0 });
+    assert.deepEqual(savedPresets[2].loras[0], { name: "motion.safetensors", strength: 0.7, video_strength: 0.8, audio_strength: 0 });
     filesystem.mkdirSync(screenshotDirectory, { recursive: true });
     await page.screenshot({ path: path.join(screenshotDirectory, "lora-presets-desktop.png"), fullPage: true });
     await page.locator('[data-use-lora-preset="preset-3"]').click();
@@ -464,7 +474,7 @@ async function main() {
     await page.locator("#selected-loras .missing-lora").waitFor();
     await page.locator("#submit-button").click();
     assert.equal(batchSubmissions.length, 0);
-    availableLoras = ["first.safetensors", "second.safetensors"];
+    availableLoras = ["first.safetensors", "second.safetensors", "motion.safetensors"];
     await page.locator("#refresh-loras-button").click();
     await page.locator('.sidebar [data-view="lora-presets"]').click();
     await page.locator('[data-use-lora-preset="preset-2"]').click();

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from home_server.application import create_app
 from home_server.configuration import AppConfig, PROJECT_DIRECTORY
 from home_server.database import Database
+from home_server.lora_compatibility import build_lora_catalog
 
 
 class LoraPresetComfyClient:
@@ -34,6 +35,12 @@ class LoraPresetComfyClient:
         if not self.connected:
             raise RuntimeError("ComfyUI is offline")
         return self.available_loras
+
+    async def lora_catalog(self) -> list[dict]:
+        """일반 조합 테스트용 파일은 Anima metadata를 가진 것으로 제공합니다."""
+
+        file_names = await self.list_loras()
+        return build_lora_catalog(file_names, {name: {"base_model": "Anima"} for name in file_names})
 
     async def populate_wildcards(self, prompt: str, seed: int) -> str:
         """LoRA 검증에서는 Prompt를 그대로 전달합니다."""

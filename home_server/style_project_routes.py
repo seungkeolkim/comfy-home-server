@@ -8,6 +8,7 @@ import json
 import httpx
 from fastapi import APIRouter, HTTPException
 
+from .lora_compatibility import validate_workflow_loras
 from .style_projects import GlobalStyleSettings, ProjectPromptSeedInput, ProjectSettings, ProjectWriteInput, StyleRevisionConflict
 from .workflows import load_workflows
 from .style_generation import StyleCandidateFavoriteInput, StyleGenerationPlanInput, StyleGenerationSubmitInput, StylePromptRegenerationInput
@@ -31,8 +32,10 @@ def create_style_project_router(server) -> APIRouter:
 
         api_workflow, _ = await asyncio.to_thread(load_workflows, server.config.workflow_directory, "anima")
         catalog_notice = ""
+        lora_catalog = []
         try:
-            lora_files = await server.comfy.list_loras()
+            lora_catalog = await server.comfy.lora_catalog()
+            lora_files = [entry["name"] for entry in lora_catalog if "anima" in entry["compatible_workflows"]]
         except Exception as exception:
             LOGGER.warning("스타일 설정 LoRA 목록 조회 실패: %s", type(exception).__name__)
             lora_files = []
@@ -46,6 +49,7 @@ def create_style_project_router(server) -> APIRouter:
                 "supportedSettings": ["width", "height", "steps", "cfg"],
             }],
             "components": [{"identifier": f"lora:{file_name}", "name": file_name, "kind": "LoRA"} for file_name in lora_files],
+            "loraCatalog": lora_catalog,
             "catalogNotice": catalog_notice,
         }
 
@@ -90,16 +94,34 @@ def create_style_project_router(server) -> APIRouter:
             raise HTTPException(409, "프로젝트 Fork를 저장하지 못했습니다. 다시 시도해 주세요.") from exception
 
     @router.post("/api/style-projects", status_code=201)
-    def create_style_project(payload: ProjectWriteInput):
+    async def create_style_project(payload: ProjectWriteInput):
         """후보·Vote·GPU 작업 없이 Fresh 프로젝트를 생성합니다."""
 
-        return save_style_project(payload)
+        await validate_project_loras(payload)
+        return await asyncio.to_thread(save_style_project, payload)
 
     @router.put("/api/style-projects/{project_identifier}")
-    def update_style_project(project_identifier: str, payload: ProjectWriteInput):
+    async def update_style_project(project_identifier: str, payload: ProjectWriteInput):
         """Revision을 검사한 뒤 설정과 평가 Snapshot을 저장합니다."""
 
-        return save_style_project(payload, project_identifier)
+        await validate_project_loras(payload)
+        return await asyncio.to_thread(save_style_project, payload, project_identifier)
+
+    async def validate_project_loras(payload: ProjectWriteInput) -> None:
+        """사용하도록 선택한 LoRA가 프로젝트의 모델에 해당하는지 저장 전에 확인합니다."""
+
+        selected_loras = []
+        for identifier, policy in payload.settings.componentPolicies.items():
+            if identifier.startswith("lora:") and policy.enabled:
+                selected_loras.append({"name": identifier[5:]})
+        if not selected_loras:
+            return
+        try:
+            validate_workflow_loras(payload.settings.pipelineIdentifier, selected_loras, await server.comfy.lora_catalog())
+        except ValueError as exception:
+            raise HTTPException(422, str(exception)) from exception
+        except Exception as exception:
+            raise HTTPException(502, "LoRA의 모델 용도를 확인하지 못했습니다. 설정은 저장하지 않았습니다.") from exception
 
     @router.put("/api/style-projects/{project_identifier}/prompt-cases/{case_identifier}/seed")
     def update_project_prompt_seed(project_identifier: str, case_identifier: str, payload: ProjectPromptSeedInput):
@@ -160,13 +182,16 @@ def create_style_project_router(server) -> APIRouter:
             raise HTTPException(422, str(exception)) from exception
 
     @router.get("/api/style-projects/{project_identifier}/generation-options")
-    def style_generation_options(project_identifier: str):
+    async def style_generation_options(project_identifier: str):
         """프로젝트에서 허용한 성분·STR로만 A/B 조합을 준비합니다."""
 
         try:
-            return server.style_generation.options(project_identifier)
+            catalog = await server.comfy.lora_catalog()
+            return await asyncio.to_thread(server.style_generation.options, project_identifier, catalog)
         except LookupError as exception:
             raise HTTPException(404, str(exception)) from exception
+        except (RuntimeError, httpx.HTTPError) as exception:
+            raise HTTPException(502, "LoRA의 모델 용도를 확인하지 못했습니다.") from exception
 
     @router.post("/api/style-projects/{project_identifier}/random-generation-plans", status_code=201)
     async def create_random_style_generation_plan(project_identifier: str, payload: RandomStyleGenerationPlanInput):

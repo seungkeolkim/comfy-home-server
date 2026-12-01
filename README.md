@@ -40,7 +40,7 @@ ComfyUI는 별도로 실행되어 있어야 합니다. 앱은 `config.toml`의 `
 
 MOSS Base와 MOSS SFT는 생성·Prompt·LoRA 조합에서 각각 별도의 모델로 선택합니다. 기본값은 1024×1536, 50 Steps, CFG 3이며 모델별 Prompt preset과 LoRA 기본값·조합을 독립 저장합니다. Danbooru 태그, 자연어, JSON Layout Prompt를 모두 지원하고 기존 공통 태그그룹의 `[TAG]` 참조와 Wildcard도 사용할 수 있습니다. JSON에서는 문자열 값 안에서만 태그와 Wildcard를 치환하여 인용부호·계층·BBox 좌표를 보존합니다. 완성된 Prompt는 ComfyUI에서 다시 확장하지 않습니다. 이미지마다 한 장씩 독립 요청을 제출하며 `-----` 구분자에 따른 작업 분리와 생성 입력 복원도 지원합니다.
 
-생성 화면에서 Anima·MOSS Base·MOSS SFT 사이를 전환하면 Prompt·Negative Prompt·태그 선택·LoRA와 강도·해상도·Steps·CFG·생성 장수·작업 설명·분류를 유지합니다. 모델별 Prompt·LoRA preset의 원본 연결은 해제하고 현재 입력을 직접 작성·구성한 값으로 이어갑니다. MiniMax와 전환할 때는 기존 입력 초기화 동작을 적용합니다.
+생성 화면에서 Anima·MOSS Base·MOSS SFT 사이를 전환하면 Prompt·Negative Prompt·태그 선택·해상도·Steps·CFG·생성 장수·작업 설명·분류를 유지합니다. LoRA와 강도는 대상 모델에 맞는 항목만 유지하며 MOSS Base/SFT는 같은 MOSS LoRA를 공유합니다. 모델별 Prompt·LoRA preset의 원본 연결은 해제하고 현재 입력을 직접 작성·구성한 값으로 이어갑니다. MiniMax와 전환할 때는 기존 입력 초기화 동작을 적용합니다.
 
 상단 아래의 서버 자원 영역은 ComfyUI가 실행되는 host의 CPU·RAM·GPU·VRAM을 표시합니다. Desktop에서는 한 줄, 모바일에서는 2×2로 표시하며, 모바일의 상단 장식 문구는 숨깁니다. CPU·GPU는 사용률, RAM·VRAM은 사용량 / 전체 용량(GiB)이며 GPU는 DaSiWa가 반환하는 첫 번째 장비를 기준으로 상세 영역에 이름을 표시합니다. Docker container나 접속 단말의 수치를 사용하지 않습니다.
 
@@ -57,9 +57,11 @@ MOSS Base와 MOSS SFT는 생성·Prompt·LoRA 조합에서 각각 별도의 모�
 
 LoRA 목록은 ComfyUI API에서 새로 읽습니다. 생성·LoRA 조합 화면의 `목록 새로고침`은 `POST /api/loras/refresh`로 LoRA Manager의 파일 재검색(`GET /api/lm/loras/scan`)이 끝난 뒤 최신 목록을 가져옵니다. ComfyUI 재시작 없이 추가된 파일을 반영하며, LoRA Manager가 없는 환경에서는 ComfyUI 기본 목록 조회로 디렉터리 변경을 확인합니다. 재검색 중에는 중복 요청을 막고 실패 시 오류를 표시하며 선택한 LoRA와 강도는 유지합니다. Workflow별 기본 강도를 저장할 수 있으며 새 파일은 목록에서 구분됩니다.
 
+생성·LoRA 조합의 파일 선택 목록은 LoRA Manager metadata의 `base_model`로 Anima·MiniMax H3·MOSS를 구분해 대상 모델의 파일만 표시합니다. 모델 용도를 확인할 수 없는 파일은 선택 대상에서 제외합니다. 다른 모델용 파일이 들어 있는 기존 조합은 적용 불가로 표시하고, 일반 생성·즐겨찾기 복원·GPU 제출 직전에도 서버에서 검사합니다. 스타일 구성도 현재 등록된 Anima Workflow에 맞는 LoRA만 글로벌·프로젝트·수동·자동·진화 조합 후보로 제공하며 설정 저장과 실행 전에 같은 기준을 검사합니다. 기존 프로젝트의 다른 모델용·누락 LoRA는 편집 및 실행용 사본에서 선택을 해제하고, 저장된 조건과 과거 조합·결과물은 유지합니다.
+
 생성 화면의 LoRA preset을 선택하면 저장된 조합이 카드로 채워집니다. 카드에서 weight를 바꾸거나 LoRA를 추가·제거하면 `수정됨`으로 표시되며, 저장된 원본은 유지됩니다. `현재 조합을 새 preset으로 저장`으로 변형을 저장할 수 있고, 원본 갱신은 `LoRA 조합` 화면의 `기존 preset 갱신`에서 수행합니다. `직접 구성`을 선택하면 preset 없이 새 조합을 만듭니다.
 
-조합은 Anima의 STR·CLIP 또는 MiniMax의 STR·VIS·AUDIO 값을 그대로 보관하며, 개별 LoRA의 기본 강도를 바꿔도 이미 저장된 조합에는 영향을 주지 않습니다. ComfyUI 연결이 없어도 저장된 조합의 조회와 편집은 가능합니다. 찾을 수 없는 파일은 카드에 표시하고 제출 전에 확인합니다.
+조합은 Anima·MOSS의 STR·CLIP 또는 MiniMax의 STR·VIS·AUDIO 값을 그대로 보관하며, 개별 LoRA의 기본 강도를 바꿔도 이미 저장된 조합에는 영향을 주지 않습니다. ComfyUI 연결이 없어도 저장된 조합의 조회와 편집은 가능합니다. 찾을 수 없는 파일은 카드에 표시하고 제출 전에 확인합니다.
 
 MiniMax 요청은 기존 원본을 보존한 `Dasiwa MiniMax H3 LoRA AV` 사본을 사용합니다. LoRA마다 `H3ModalityLoraLoader`를 하나씩 연결해 STR·VIS·AUDIO를 독립 전달하며 최대 10개를 지원합니다. VIS·AUDIO는 0~5 multiplier이고 Text multiplier는 1로 고정합니다. INT8 최적화 경로의 `fc2` LoRA 보정을 지원하도록 수정한 사용자 fork를 사용합니다. [배선·weight 의미와 시험 범위](docs/minimax_h3_lora_av.md)를 확인하세요.
 

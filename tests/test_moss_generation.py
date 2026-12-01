@@ -21,6 +21,12 @@ MOSS_WORKFLOWS = ("moss_base", "moss_sft")
 class MossComfyClient(FakeComfyClient):
     """JSON 구조가 Wildcard 처리기로 전달되는 오류를 실제 요청 경계에서 검출합니다."""
 
+    def __init__(self) -> None:
+        """MOSS 전용 파일의 metadata를 설정합니다."""
+
+        super().__init__()
+        self.lora_base_models["example.safetensors"] = "MOSS Image"
+
     async def populate_wildcards(self, prompt: str, seed: int) -> str:
         """문자열 안의 선택지만 확장하며 JSON 전체를 처리하면 실패합니다."""
 

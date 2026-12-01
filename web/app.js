@@ -71,6 +71,7 @@ const applicationState = {
   currentGenerationWorkflow: "anima",
   currentBody: { prompt: "", negative: "" },
   availableLoras: [],
+  loraCatalog: [],
   loraProfiles: [],
   loraPresets: [],
   loraPresetsStyleOnly: false,
@@ -851,8 +852,13 @@ function changeGenerationWorkflow(workflow) {
   applicationState.currentPresetVersion = null;
   applicationState.currentLoraPresetId = null;
   applicationState.currentBody = generateBody();
+  const previousLoraCount = applicationState.selectedLoras.length;
+  applicationState.selectedLoras = applicationState.selectedLoras.filter(lora => isWorkflowLora(lora.name, workflow));
   renderPresetList();
   updateWorkflowOptions();
+  if (applicationState.selectedLoras.length !== previousLoraCount) {
+    showNotice(`선택한 모델에 맞지 않는 LoRA ${previousLoraCount - applicationState.selectedLoras.length}개를 제외했습니다.`);
+  }
 }
 
 /** ComfyUI 연결 상태를 표시합니다. */
@@ -2109,6 +2115,7 @@ async function loadLoras({ refresh = false } = {}) {
   try {
     const response = await apiRequest(refresh ? "/api/loras/refresh" : "/api/loras", refresh ? { method: "POST" } : {});
     applicationState.availableLoras = response.files;
+    applicationState.loraCatalog = response.catalog || [];
     applicationState.loraProfiles = response.profiles || [];
     applicationState.loraCatalogAvailable = true;
   } catch (error) {
@@ -2116,6 +2123,7 @@ async function loadLoras({ refresh = false } = {}) {
     if (refresh) throw error;
   }
   renderLoraFileOptions();
+  renderLoraPresetList();
   renderSelectedLoras();
   renderLoraPresetEditor();
 }
@@ -2145,14 +2153,16 @@ async function refreshLoras() {
 function loraCardsMarkup(selectedLoras, workflow, showProfileSave) {
   const usesImageWorkflow = isImageWorkflow(workflow);
   return selectedLoras
-    .map(
-      (lora, index) => `
-    <div class="selected-lora" data-lora-index="${index}"><div><strong>${escapeHtml(lora.name)}</strong>${showProfileSave ? `<button class="text-button lora-save-button" data-save-lora="${index}" type="button">이 강도를 기본값으로 저장</button>` : ""}${applicationState.loraCatalogAvailable && !applicationState.availableLoras.includes(lora.name) ? '<span class="missing-lora">ComfyUI에서 찾을 수 없는 LoRA</span>' : ""}</div>
+    .map((lora, index) => {
+      const compatibilityProblem = applicationState.loraCatalogAvailable ? loraCompatibilityProblem(lora.name, workflow) : null;
+      const problemMarkup = compatibilityProblem ? `<span class="missing-lora">${escapeHtml(compatibilityProblem)}</span>` : "";
+      return `
+    <div class="selected-lora" data-lora-index="${index}"><div><strong>${escapeHtml(lora.name)}</strong>${showProfileSave ? `<button class="text-button lora-save-button" data-save-lora="${index}" type="button">이 강도를 기본값으로 저장</button>` : ""}${problemMarkup}</div>
     <label>STR<input data-lora-field="strength" type="number" step="0.05" value="${escapeHtml(lora.strength)}"></label>
     <label title="${usesImageWorkflow ? "CLIP 강도" : "영상 LoRA multiplier: STR × VIS"}">${usesImageWorkflow ? "CLIP" : "VIS"}<input data-lora-field="${usesImageWorkflow ? "clip_strength" : "video_strength"}" type="number" ${usesImageWorkflow ? "" : 'min="0" max="5"'} step="0.05" value="${escapeHtml(usesImageWorkflow ? lora.clip_strength : lora.video_strength)}"></label>
     ${usesImageWorkflow ? "<span></span>" : `<label class="audio-strength" title="음성 LoRA multiplier: STR × AUDIO">AUDIO<input data-lora-field="audio_strength" type="number" min="0" max="5" step="0.05" value="${escapeHtml(lora.audio_strength)}"></label>`}
-    <button class="icon-button" data-remove-lora="${index}" title="LoRA 제거">×</button></div>`,
-    )
+    <button class="icon-button" data-remove-lora="${index}" title="LoRA 제거">×</button></div>`;
+    })
     .join("");
 }
 
@@ -2182,6 +2192,12 @@ function validateLoraEntries(selectedLoras, workflow) {
   if (selectedLoras.length > 100) throw new Error("LoRA 조합은 최대 100개까지 저장할 수 있습니다.");
   if (workflow === "minimax_h3" && selectedLoras.length > 10)
     throw new Error("MiniMax에는 LoRA를 최대 10개 적용할 수 있습니다.");
+  if (applicationState.loraCatalogAvailable) {
+    for (const selectedLora of selectedLoras) {
+      const problem = loraCompatibilityProblem(selectedLora.name, workflow);
+      if (problem) throw new Error(`${problem}: ${selectedLora.name}`);
+    }
+  }
   for (const selectedLora of normalizeLoraEntries(selectedLoras, workflow)) {
     for (const [field, value] of Object.entries(selectedLora)) {
       if (field !== "name" && !Number.isFinite(value))
@@ -2192,7 +2208,24 @@ function validateLoraEntries(selectedLoras, workflow) {
   }
 }
 
-/** 두 화면의 추가 목록에 workflow별 개별 LoRA 기본값 여부를 표시합니다. */
+/** Metadata가 선택한 Workflow의 모델에 해당하는 LoRA인지 확인합니다. */
+function isWorkflowLora(filename, workflow) {
+  const normalizedName = filename.replaceAll("\\", "/");
+  return applicationState.loraCatalog.some(entry =>
+    entry.name.replaceAll("\\", "/") === normalizedName && entry.compatible_workflows.includes(workflow));
+}
+
+/** 복원한 조합에서도 누락·미분류·다른 모델용 LoRA의 적용을 구분해 막습니다. */
+function loraCompatibilityProblem(filename, workflow) {
+  if (!applicationState.availableLoras.includes(filename)) return "ComfyUI에서 찾을 수 없는 LoRA";
+  const normalizedName = filename.replaceAll("\\", "/");
+  const entry = applicationState.loraCatalog.find(item => item.name.replaceAll("\\", "/") === normalizedName);
+  if (!entry?.model_family) return "모델 용도를 확인할 수 없는 LoRA";
+  if (!entry.compatible_workflows.includes(workflow)) return `다른 모델용 LoRA (${entry.base_model})`;
+  return null;
+}
+
+/** 두 화면의 추가 목록에는 대상 모델의 LoRA와 해당 Workflow의 기본값만 표시합니다. */
 function renderLoraFileOptions() {
   for (const [selectIdentifier, workflowIdentifier] of [
     ["available-loras", "generate-workflow"],
@@ -2204,19 +2237,21 @@ function renderLoraFileOptions() {
       continue;
     }
     const workflow = element(workflowIdentifier).value;
-    let options = `<option value="">LoRA 선택 · ${applicationState.availableLoras.length}개</option>`;
-    for (const filename of applicationState.availableLoras) {
+    const workflowFiles = applicationState.availableLoras.filter(filename => isWorkflowLora(filename, workflow));
+    let options = `<option value="">LoRA 선택 · ${workflowFiles.length}개</option>`;
+    for (const filename of workflowFiles) {
       const hasProfile = applicationState.loraProfiles.some((profile) => profile.name === filename && profile.workflow === workflow);
       options += `<option value="${escapeHtml(filename)}">${escapeHtml(hasProfile ? filename : `${filename} · 새 LoRA`)}</option>`;
     }
     element(selectIdentifier).innerHTML = options;
-    if (applicationState.availableLoras.includes(selectedFile)) element(selectIdentifier).value = selectedFile;
+    if (workflowFiles.includes(selectedFile)) element(selectIdentifier).value = selectedFile;
   }
 }
 
 /** 개별 LoRA 기본 강도를 사용해 선택 목록에 새 파일을 추가합니다. */
 function addLoraEntry(selectedLoras, workflow, filename) {
   if (!filename || selectedLoras.some((lora) => lora.name === filename)) return;
+  if (!isWorkflowLora(filename, workflow)) throw new Error("선택한 모델에 맞는 LoRA를 선택해 주세요.");
   const savedProfile = applicationState.loraProfiles.find((profile) => profile.name === filename && profile.workflow === workflow);
   selectedLoras.push({
     name: filename, strength: savedProfile?.settings.strength ?? 1,
@@ -2287,8 +2322,10 @@ function renderLoraPresetList() {
   const workflow = element("generate-workflow").value;
   let options = '<option value="">직접 구성</option>';
   for (const preset of applicationState.loraPresets) {
-    if (preset.workflow === workflow)
-      options += `<option value="${escapeHtml(preset.preset_id)}" title="${escapeHtml(preset.name)}">${escapeHtml(loraPresetOptionLabel(preset))} · ${preset.loras.length} LoRA</option>`;
+    if (preset.workflow === workflow) {
+      const incompatible = applicationState.loraCatalogAvailable && preset.loras.some(lora => loraCompatibilityProblem(lora.name, workflow));
+      options += `<option value="${escapeHtml(preset.preset_id)}" title="${escapeHtml(preset.name)}" ${incompatible ? "disabled" : ""}>${escapeHtml(loraPresetOptionLabel(preset))} · ${preset.loras.length} LoRA${incompatible ? " · 적용 불가" : ""}</option>`;
+    }
   }
   element("generate-lora-preset").innerHTML = options;
   renderGenerationLoraPresetStatus();

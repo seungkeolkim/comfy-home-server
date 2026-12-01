@@ -6,6 +6,12 @@ const { chromium } = require("playwright");
 const { createPromptFixtures, createPromptHandler } = require("./browser_prompt_manager.cjs");
 
 const evidenceDirectory = path.resolve(__dirname, "../runtime/verification/moss-integration-20261201");
+const classifiedLoras = [
+  { name: "example.safetensors", base_model: "MOSS Image", model_family: "moss", compatible_workflows: ["moss_base", "moss_sft"] },
+  { name: "anima-example.safetensors", base_model: "Anima", model_family: "anima", compatible_workflows: ["anima"] },
+  { name: "motion.safetensors", base_model: "MiniMax H3", model_family: "minimax_h3", compatible_workflows: ["minimax_h3"] },
+  { name: "unclassified.safetensors", base_model: "Unknown", model_family: null, compatible_workflows: [] },
+];
 
 /** 기존 Mock에 MOSS별 Preset과 공통 태그 API를 연결합니다. */
 function createMossHandler(fixtures, submissions) {
@@ -20,14 +26,17 @@ function createMossHandler(fixtures, submissions) {
         entries: [{ tag_id: "quality-tag", group_id: "quality-group", name: "기존 품질 태그", content: "masterpiece", weight: 1 }],
       };
     } else if (requestPath === "/api/loras") {
-      response = { files: ["example.safetensors"], profiles: [
+      response = { files: classifiedLoras.map(entry => entry.name), catalog: classifiedLoras, profiles: [
         { name: "example.safetensors", workflow: "moss_base", settings: { strength: 0.4, clip_strength: 0 } },
         { name: "example.safetensors", workflow: "moss_sft", settings: { strength: 0.8, clip_strength: 0 } },
       ] };
     } else if (requestPath === "/api/loras/presets") {
       response = [{
         preset_id: "anima-combination", name: "Anima 조합", workflow: "anima",
-        loras: [{ name: "example.safetensors", strength: 0.65, clip_strength: 0.25 }],
+        loras: [{ name: "anima-example.safetensors", strength: 0.65, clip_strength: 0.25 }],
+      }, {
+        preset_id: "invalid-anima-combination", name: "다른 모델이 섞인 과거 조합", workflow: "anima",
+        loras: [{ name: "example.safetensors", strength: 0.5, clip_strength: 0.5 }],
       }];
     } else if (requestPath === "/api/job-folders") {
       response = {
@@ -37,6 +46,7 @@ function createMossHandler(fixtures, submissions) {
       };
     } else if (requestPath === "/api/batches") {
       const payload = request.postDataJSON();
+      assert.ok(payload.loras.every(lora => classifiedLoras.some(entry => entry.name === lora.name && entry.compatible_workflows.includes(payload.workflow))));
       submissions.push(payload);
       response = { job_id: "verified-job", request_ids: ["request-one", "request-two"], job_count: 1 };
     } else {
@@ -50,7 +60,7 @@ function createMossHandler(fixtures, submissions) {
 async function readImageGenerationInputs(page) {
   const fieldIdentifiers = [
     "generate-anima-prompt", "generate-negative", "generate-count", "anima-aspect-ratio", "anima-resolution",
-    "anima-width", "anima-height", "anima-steps", "anima-cfg", "job-description", "job-history-folder", "available-loras",
+    "anima-width", "anima-height", "anima-steps", "anima-cfg", "job-description", "job-history-folder",
   ];
   return page.evaluate((fieldIdentifiers) => {
     const fieldValues = {};
@@ -61,11 +71,7 @@ async function readImageGenerationInputs(page) {
     for (const checkbox of document.querySelectorAll("[data-select-tag]:checked")) {
       selectedTagIdentifiers.push(checkbox.dataset.selectTag);
     }
-    const selectedLoraValues = [];
-    for (const input of document.querySelectorAll("#selected-loras [data-lora-field]")) {
-      selectedLoraValues.push({ field: input.dataset.loraField, value: input.value });
-    }
-    return { fieldValues, selectedTagIdentifiers, selectedLoraValues };
+    return { fieldValues, selectedTagIdentifiers };
   }, fieldIdentifiers);
 }
 
@@ -73,6 +79,7 @@ async function readImageGenerationInputs(page) {
 async function verifyImageWorkflowInputPreservation(page, submissions) {
   const imageWorkflows = ["anima", "moss_base", "moss_sft"];
   await page.locator("#generate-workflow").selectOption("anima");
+  assert.equal(await page.locator('#generate-lora-preset option[value="invalid-anima-combination"]').isDisabled(), true);
   await page.locator("#generate-preset").selectOption("portrait");
   await page.locator("#generate-lora-preset").selectOption("anima-combination");
   const promptText = "[QUALITY], still_life, red_cube\n-----\n[QUALITY]. A blue sphere on a wooden table.";
@@ -95,6 +102,14 @@ async function verifyImageWorkflowInputPreservation(page, submissions) {
     await page.locator("#generate-workflow").selectOption(sourceWorkflow);
     for (const targetWorkflow of imageWorkflows) {
       if (sourceWorkflow === targetWorkflow) continue;
+      while (await page.locator("#selected-loras [data-remove-lora]").count()) {
+        await page.locator("#selected-loras [data-remove-lora]").first().click();
+      }
+      const sourceLoraName = sourceWorkflow === "anima" ? "anima-example.safetensors" : "example.safetensors";
+      await page.locator("#available-loras").selectOption(sourceLoraName);
+      await page.locator("#add-lora-button").click();
+      await page.locator('[data-lora-field="strength"]').fill("0.55");
+      await page.locator('[data-lora-field="clip_strength"]').fill("0.15");
       await page.locator("#generate-workflow").selectOption(targetWorkflow);
       assert.deepEqual(await readImageGenerationInputs(page), expectedInputs, `${sourceWorkflow} → ${targetWorkflow}`);
       assert.equal(await page.locator("#generate-preset").inputValue(), "");
@@ -114,7 +129,9 @@ async function verifyImageWorkflowInputPreservation(page, submissions) {
       assert.equal(payload.description, "모델 전환 보존 검증");
       assert.equal(payload.folder_id, "image-comparison");
       assert.deepEqual(payload.selected_tag_ids, ["quality-tag"]);
-      assert.deepEqual(payload.loras, [{ name: "example.safetensors", strength: 0.55, clip_strength: 0.15 }]);
+      const expectedLoras = sourceWorkflow !== "anima" && targetWorkflow !== "anima"
+        ? [{ name: "example.safetensors", strength: 0.55, clip_strength: 0.15 }] : [];
+      assert.deepEqual(payload.loras.map(lora => ({ name: lora.name, strength: lora.strength, clip_strength: lora.clip_strength })), expectedLoras);
       assert.equal(payload.prompt_preset_id, null);
       assert.equal(payload.lora_preset_id, null);
       await page.locator("#generate-workflow").selectOption(sourceWorkflow);
@@ -122,6 +139,7 @@ async function verifyImageWorkflowInputPreservation(page, submissions) {
   }
 
   await page.locator("#generate-workflow").selectOption("minimax_h3");
+  assert.deepEqual(await page.locator('#available-loras option:not([value=""])').evaluateAll(options => options.map(option => option.value)), ["motion.safetensors"]);
   assert.equal(await page.locator("#generate-minimax-prompt").inputValue(), "");
   assert.equal(await page.locator("#selected-loras [data-lora-field]").count(), 0);
   await page.locator("#generate-workflow").selectOption("moss_sft");
@@ -129,6 +147,15 @@ async function verifyImageWorkflowInputPreservation(page, submissions) {
   assert.equal(await page.locator("#generate-negative").inputValue(), "");
   assert.equal(await page.locator("#anima-steps").inputValue(), "50");
   assert.equal(await page.locator("#anima-cfg").inputValue(), "3");
+  await page.locator('[data-view="lora-presets"]:visible').click();
+  await page.locator("#new-lora-preset-button").click();
+  for (const workflow of ["anima", "moss_base", "moss_sft", "minimax_h3"]) {
+    await page.locator("#lora-preset-workflow").selectOption(workflow);
+    const expectedNames = classifiedLoras.filter(entry => entry.compatible_workflows.includes(workflow)).map(entry => entry.name);
+    const actualNames = await page.locator('#lora-preset-available-files option:not([value=""])').evaluateAll(options => options.map(option => option.value));
+    assert.deepEqual(actualNames, expectedNames);
+  }
+  await page.locator('[data-view="generate"]:visible').click();
 }
 
 /** Desktop과 Mobile에서 모델별 기본값과 Prompt·태그 입력을 같은 순서로 확인합니다. */
@@ -151,6 +178,7 @@ async function verifyMossGeneration(browser, viewport) {
     for (const [workflow, strength] of [["moss_base", "0.4"], ["moss_sft", "0.8"]]) {
       await page.locator("#generate-workflow").selectOption("minimax_h3");
       await page.locator("#generate-workflow").selectOption(workflow);
+      assert.deepEqual(await page.locator('#available-loras option:not([value=""])').evaluateAll(options => options.map(option => option.value)), ["example.safetensors"]);
       assert.equal(await page.locator("#anima-steps").inputValue(), "50");
       assert.equal(await page.locator("#anima-cfg").inputValue(), "3");
       assert.equal(await page.locator("#minimax-input-fields").isVisible(), false);

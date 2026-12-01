@@ -167,7 +167,9 @@ function renderPersistentComponentDialog() {
 /** 누락된 성분과 STR 0을 구분하고 안전하게 이름을 출력합니다. */
 function persistentComponentDifferenceRow(component) {
   const enabled = currentProject().settings.componentPolicies[component.identifier]?.enabled;
-  return `<section class="difference-row"><span class="difference-kind">${escapeMarkup(component.differenceKind)} · ${component.kind}</span><strong>${escapeMarkup(component.name)}</strong><div class="difference-values"><div><small>A</small>${persistentStrengthLabel(component.firstStrength)}</div><div><small>B</small>${persistentStrengthLabel(component.secondStrength)}</div></div><button data-style-comparison-action="toggle-component" data-component="${escapeMarkup(component.identifier)}" aria-pressed="${!enabled}">${enabled ? "앞으로 새 조합에서 제외" : "제외 설정됨 · 다시 허용"}</button></section>`;
+  const compatible = isStyleLoraCompatible(component.identifier, currentProject().settings.pipelineIdentifier);
+  const actionLabel = !compatible ? "대상 모델에서 사용 불가" : enabled ? "앞으로 새 조합에서 제외" : "제외 설정됨 · 다시 허용";
+  return `<section class="difference-row"><span class="difference-kind">${escapeMarkup(component.differenceKind)} · ${component.kind}</span><strong>${escapeMarkup(component.name)}</strong><div class="difference-values"><div><small>A</small>${persistentStrengthLabel(component.firstStrength)}</div><div><small>B</small>${persistentStrengthLabel(component.secondStrength)}</div></div><button data-style-comparison-action="toggle-component" data-component="${escapeMarkup(component.identifier)}" aria-pressed="${!enabled}" ${compatible ? "" : "disabled"}>${actionLabel}</button></section>`;
 }
 
 /** 포함되지 않은 성분과 포함된 STR 0을 다른 값으로 표시합니다. */
@@ -204,6 +206,10 @@ function applyPersistentComparisonSetting(savedProject, previousProject, changed
 async function savePersistentComparisonSetting({ caseIdentifier, name, componentIdentifier }) {
   if (persistentSettingsBusy) return;
   const project = currentProject();
+  if (componentIdentifier && !isStyleLoraCompatible(componentIdentifier, project.settings.pipelineIdentifier)) {
+    showToast("대상 모델에서 사용할 수 있는 LoRA만 선택해 주세요.");
+    return;
+  }
   const settings = structuredClone(project.settings);
   if (caseIdentifier) settings.promptCases.find(promptCase => promptCase.identifier === caseIdentifier).name = name.trim();
   if (componentIdentifier) settings.componentPolicies[componentIdentifier].enabled = !settings.componentPolicies[componentIdentifier].enabled;

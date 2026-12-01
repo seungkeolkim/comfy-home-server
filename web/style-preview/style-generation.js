@@ -23,7 +23,9 @@ function styleImageUrl(relativePath, original = false) {
 
 /** 조합 구성은 편집용 범위와 실제 계획의 고정값을 구분해 표시합니다. */
 function styleCombinationEditorMarkup(combination, combinationIndex, settings) {
-  const rows = Object.entries(settings.componentPolicies).filter(([, policy]) => policy.enabled).map(([identifier, policy]) => {
+  const rows = Object.entries(settings.componentPolicies)
+    .filter(([identifier, policy]) => policy.enabled && isStyleLoraCompatible(identifier, settings.pipelineIdentifier))
+    .map(([identifier, policy]) => {
     const selected = combination.components.find(component => component.identifier === identifier);
     return `<div class="generation-component"><label class="settings-checkbox"><input type="checkbox" data-generation-combination="${combinationIndex}" data-generation-component="${escapeMarkup(identifier)}" ${selected ? "checked" : ""} /><span>${escapeMarkup(identifier.replace(/^(artist:|lora:)/, ""))}</span></label><label>STR <input type="number" step="any" min="${policy.minimumStrength}" max="${policy.maximumStrength}" value="${selected?.strength ?? policy.minimumStrength}" data-generation-strength="${escapeMarkup(identifier)}" data-generation-combination="${combinationIndex}" ${selected ? "" : "disabled"} /></label><small>${policy.minimumStrength} ~ ${policy.maximumStrength}</small></div>`;
   }).join("");

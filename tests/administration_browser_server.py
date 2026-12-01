@@ -23,6 +23,11 @@ class AdministrationBrowserComfyClient:
 
         return []
 
+    async def lora_catalog(self) -> list[dict]:
+        """파일이 없는 검증 서버에는 분류할 LoRA가 없습니다."""
+
+        return []
+
     async def queue(self) -> dict:
         """실제 생성 요청이 없는 빈 Queue를 반환합니다."""
 

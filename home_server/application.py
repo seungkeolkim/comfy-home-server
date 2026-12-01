@@ -32,6 +32,7 @@ from .configuration import AppConfig, PROJECT_DIRECTORY, load_config
 from .database import Database, current_timestamp
 from .image_dimension_cache import ImageDimensionCache
 from .logging_setup import configure_application_logging, shutdown_application_logging
+from .lora_compatibility import validate_workflow_loras
 from .minimax_inputs import inspect_input_images, prepare_input_canvas, remove_input_snapshots, snapshot_input_images
 from .moss_prompts import parse_moss_json_prompt, populate_moss_wildcards, resolve_moss_prompts
 from .output_catalog import OutputCatalog
@@ -1225,9 +1226,10 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         """ComfyUI에서 현재 확인되는 LoRA 파일 목록을 제공합니다."""
 
         try:
-            available_files = await server.comfy.list_loras()
+            catalog = await server.comfy.lora_catalog()
+            available_files = [entry["name"] for entry in catalog]
             profiles = await asyncio.to_thread(server.database.list_lora_profiles)
-            return await asyncio.to_thread(JSONResponse, {"files": available_files, "profiles": profiles})
+            return await asyncio.to_thread(JSONResponse, {"files": available_files, "catalog": catalog, "profiles": profiles})
         except Exception as exception:
             raise HTTPException(502, str(exception)) from exception
 
@@ -1247,9 +1249,13 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
         if payload.workflow not in WORKFLOW_FILES:
             raise HTTPException(422, "지원하지 않는 workflow입니다.")
-        available_loras = await server.comfy.list_loras()
-        if payload.name not in available_loras:
-            raise HTTPException(422, "ComfyUI에서 LoRA 파일을 찾을 수 없습니다.")
+        try:
+            catalog = await server.comfy.lora_catalog()
+            validate_workflow_loras(payload.workflow, [{"name": payload.name}], catalog)
+        except ValueError as exception:
+            raise HTTPException(422, str(exception)) from exception
+        except Exception as exception:
+            raise HTTPException(502, str(exception)) from exception
         settings = payload.model_dump(include={"strength", "clip_strength", "video_strength", "audio_strength"})
         await asyncio.to_thread(server.database.save_lora_profile, payload.name, payload.workflow, settings)
         return {"saved": True}
@@ -1347,10 +1353,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 selected_tags = await asyncio.to_thread(
                     selected_anima_prompt_section_tags, server.database, payload.selected_tag_ids, prompt_sections,
                 )
-            available_loras = set(await server.comfy.list_loras()) if payload.loras else set()
-            missing_loras = [selected_lora.get("name") for selected_lora in payload.loras if selected_lora.get("name") not in available_loras]
-            if missing_loras:
-                raise ValueError(f"ComfyUI에서 LoRA를 찾을 수 없습니다: {', '.join(str(name) for name in missing_loras)}")
+            if payload.loras:
+                validate_workflow_loras(payload.workflow, payload.loras, await server.comfy.lora_catalog())
             await asyncio.to_thread(load_workflows, server.config.workflow_directory, payload.workflow)
         except ValueError as exception:
             raise HTTPException(422, str(exception)) from exception
@@ -1742,9 +1746,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 raise ValueError("즐겨찾기와 같은 Workflow로 복원해 주세요.")
             if "loras" not in payload.model_fields_set:
                 payload = payload.model_copy(update={"loras": favorite["inputs"].get("loras", [])})
-            available_loras = set(await server.comfy.list_loras()) if payload.loras else set()
-            if any(lora.get("name") not in available_loras for lora in payload.loras):
-                raise ValueError("복원한 LoRA 파일을 ComfyUI에서 찾을 수 없습니다.")
+            if payload.loras:
+                validate_workflow_loras(payload.workflow, payload.loras, await server.comfy.lora_catalog())
             if payload.workflow == "minimax_h3":
                 validate_minimax_loras(payload.loras)
             await asyncio.to_thread(load_workflows, server.config.workflow_directory, payload.workflow)
@@ -2108,7 +2111,7 @@ async def _submit_requests(server: HomeServer, batch: SubmissionBatch) -> None:
     """ComfyUI에 요청을 순서대로 접수하고 요청별 복구 위치를 보존합니다."""
 
     workflow_templates: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
-    available_loras: set[str] | None = None
+    lora_catalog: list[dict] | None = None
     for request_index in range(batch.next_request_index, len(batch.requests)):
         request = batch.requests[request_index]
         request_id = request["request_id"]
@@ -2217,11 +2220,9 @@ async def _submit_requests(server: HomeServer, batch: SubmissionBatch) -> None:
             selected_loras = metadata["home_server_request"]["loras"]
             if selected_loras:
                 server.submission_worker.progress("checking_loras", timeout_seconds=300)
-                if available_loras is None:
-                    available_loras = set(await server.comfy.list_loras())
-                missing_loras = [lora["name"] for lora in selected_loras if lora["name"] not in available_loras]
-                if missing_loras:
-                    raise ValueError("제출 대기 중 LoRA 파일이 삭제됐거나 사용할 수 없습니다: " + ", ".join(missing_loras))
+                if lora_catalog is None:
+                    lora_catalog = await server.comfy.lora_catalog()
+                validate_workflow_loras(request["workflow"], selected_loras, lora_catalog)
             if await _skip_cancelled_submission(server, request_id):
                 request_finished = True
                 continue

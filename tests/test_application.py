@@ -15,6 +15,7 @@ from PIL import Image
 from home_server.application import create_app, selected_tag_definitions
 from home_server.configuration import AppConfig, PROJECT_DIRECTORY
 from home_server.database import Database
+from home_server.lora_compatibility import build_lora_catalog
 from home_server.tag_builder import resolve_tag_prompt
 
 
@@ -28,6 +29,7 @@ class FakeComfyClient:
         self.wildcard_prompts = []
         self.history_records = {}
         self.running_prompt_ids = set()
+        self.lora_base_models = {}
 
     async def close(self) -> None:
         """가짜 client는 정리할 연결이 없습니다."""
@@ -36,6 +38,13 @@ class FakeComfyClient:
         """테스트용 LoRA 목록을 반환합니다."""
 
         return ["example.safetensors"]
+
+    async def lora_catalog(self) -> list[dict]:
+        """가짜 파일의 모델 metadata를 제공하며 개별 테스트에서 용도를 바꿀 수 있습니다."""
+
+        file_names = await self.list_loras()
+        metadata = {name.replace("\\", "/"): {"base_model": self.lora_base_models.get(name, "Anima")} for name in file_names}
+        return build_lora_catalog(file_names, metadata)
 
     async def system_resources(self) -> dict:
         """자원 수집이 실제 ComfyUI나 테스트 실행 장비를 조회하지 않게 합니다."""

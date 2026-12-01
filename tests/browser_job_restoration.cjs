@@ -119,7 +119,13 @@ function createRestorationRequestHandler(fixtures) {
       response = { items: matchingJobs, total: matchingJobs.length, total_pages: 1, active_count: 0 };
     } else if (requestPath === "/api/presets") response = fixtures.promptPresets;
     else if (requestPath === "/api/loras/presets") response = fixtures.loraPresets;
-    else if (requestPath === "/api/loras") response = { files: ["image.safetensors", "video.safetensors"], profiles: [] };
+    else if (requestPath === "/api/loras") response = {
+      files: ["image.safetensors", "video.safetensors"], profiles: [],
+      catalog: [
+        { name: "image.safetensors", base_model: "Anima", model_family: "anima", compatible_workflows: ["anima"] },
+        { name: "video.safetensors", base_model: "MiniMax H3", model_family: "minimax_h3", compatible_workflows: ["minimax_h3"] },
+      ],
+    };
     else if (requestPath === "/api/tags") {
       if (fixtures.failTags) {
         await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "태그 목록 조회 실패" }) });

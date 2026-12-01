@@ -9,6 +9,8 @@ from typing import Any
 
 import httpx
 
+from .lora_compatibility import build_lora_catalog
+
 
 class ComfyHttpError(RuntimeError):
     """확정적인 HTTP 거부와 접수 여부가 모호한 연결 오류를 구분합니다."""
@@ -84,27 +86,49 @@ class ComfyClient:
         if result.get("status") != "success":
             raise RuntimeError(f"ComfyUI LoRA 목록 재검색 실패: {result.get('message') or result}")
 
-    async def lora_identities(self, file_names: list[str]) -> dict[str, dict]:
-        """LoRA Manager가 제공하는 파일 Hash·크기·수정 시각을 출처와 함께 읽습니다."""
+    async def lora_metadata(self, file_names: list[str]) -> dict[str, dict]:
+        """LoRA Manager의 모든 페이지에서 요청한 상대 경로의 metadata만 읽습니다."""
 
-        identities = {}
+        metadata_by_name = {}
         requested_names = {name.replace("\\", "/") for name in file_names}
         page_number = 1
         try:
-            while requested_names - identities.keys():
+            while requested_names - metadata_by_name.keys():
                 response = await self.request_json("GET", "/api/lm/loras/list", params={"page": page_number, "page_size": 100})
                 for item in response.get("items", []):
                     base_name = str(item.get("file_path", "")).replace("\\", "/").rsplit("/", 1)[-1]
                     folder_name = str(item.get("folder", "")).replace("\\", "/").strip("/")
                     relative_name = f"{folder_name}/{base_name}" if folder_name else base_name
                     if relative_name in requested_names:
-                        identities[relative_name] = {"sha256": item.get("sha256"), "file_size": item.get("file_size"),
-                                                     "modified": item.get("modified"), "source": "lora-manager-metadata"}
+                        metadata_by_name[relative_name] = item
                 if page_number >= response.get("total_pages", 1):
                     break
                 page_number += 1
+        except ComfyHttpError as exception:
+            if exception.status_code not in {404, 405}:
+                raise
+        return metadata_by_name
+
+    async def lora_catalog(self) -> list[dict]:
+        """설치 목록과 모델 metadata를 결합하며 미분류 파일은 적용 대상으로 허용하지 않습니다."""
+
+        file_names = await self.list_loras()
+        metadata_by_name = await self.lora_metadata(file_names)
+        return build_lora_catalog(file_names, metadata_by_name)
+
+    async def lora_identities(self, file_names: list[str]) -> dict[str, dict]:
+        """LoRA Manager가 제공하는 파일 Hash·크기·수정 시각을 출처와 함께 읽습니다."""
+
+        try:
+            metadata_by_name = await self.lora_metadata(file_names)
         except (RuntimeError, httpx.HTTPError):
             return {}
+        identities = {}
+        for file_name, item in metadata_by_name.items():
+            identities[file_name] = {
+                "sha256": item.get("sha256"), "file_size": item.get("file_size"),
+                "modified": item.get("modified"), "source": "lora-manager-metadata",
+            }
         return identities
 
     async def populate_wildcards(self, text: str, seed: int) -> str:

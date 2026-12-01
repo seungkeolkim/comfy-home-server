@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .style_evolution_breeding import draw_evolution_children
 from .style_evolution_selection import STYLELAB_SELECTION_POLICY, build_selection_ranking, next_selection_pair, synchronize_selection_statistics
 from .style_evolution_store import StyleEvolutionStore
-from .style_generation import FixedCombination, StyleGenerationPlanInput
+from .style_generation import FixedCombination, StyleGenerationPlanInput, filter_style_lora_policies
 from .style_generation_sizing import DEFAULT_EVOLUTION_CHILD_COUNT, MAXIMUM_EVOLUTION_CHILD_COUNT
 from .style_projects import ProjectSettings, StyleRevisionConflict, encode_snapshot, prompt_case_sampling_settings, snapshot_hash
 from .style_voting import StyleArenaRefreshRequired, ranked_candidate_statistics
@@ -266,6 +266,8 @@ class StyleEvolutionService:
                        "reference_scores": {identifier: state["statistics"][identifier]["rating"] for identifier in parent_identifiers},
                        "sourceCandidateIdentifiers": [candidate["identifier"] for candidate in candidates], "beforeArena": copy.deepcopy(state), "votingRevision": revision,
                        "operationIdentifier": payload.operationIdentifier, "payloadHash": request_hash, "resolvedCases": reference_cases}
+        if any(identifier.startswith("lora:") and policy["enabled"] for identifier, policy in settings["componentPolicies"].items()):
+            filter_style_lora_policies(settings, await self.server.comfy.lora_catalog())
         selection_seed = snapshot_hash({"projectIdentifier": project_identifier, "operationIdentifier": payload.operationIdentifier})
         with self.server.database._connect() as connection:
             inherited_statistics = inherited_component_statistics(connection, project_identifier)

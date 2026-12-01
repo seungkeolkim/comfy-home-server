@@ -53,6 +53,17 @@ function settingsCatalogComponents(globalSettings = previewState.globalSettings)
   return [...sampleComponents, ...(globalSettings.additionalArtists || [])];
 }
 
+/** 과거 조합의 LoRA도 현재 프로젝트 모델에 맞을 때만 다시 선택하게 합니다. */
+function isStyleLoraCompatible(componentIdentifier, workflowIdentifier) {
+  if (!PERSISTENT_STYLE_WORKSPACE || !componentIdentifier.startsWith("lora:")) return true;
+  const normalizedName = componentIdentifier.slice(5).replaceAll("\\", "/");
+  if (Array.isArray(persistentWorkspaceMetadata.loraCatalog)) {
+    return persistentWorkspaceMetadata.loraCatalog.some(entry =>
+      entry.name.replaceAll("\\", "/") === normalizedName && entry.compatible_workflows.includes(workflowIdentifier));
+  }
+  return persistentWorkspaceMetadata.components.some(component => component.identifier.replaceAll("\\", "/") === `lora:${normalizedName}`);
+}
+
 /** 성분 종류에 맞는 기본 STR 범위를 독립된 값으로 반환합니다. */
 function settingsComponentRange(component, globalSettings) {
   const rangePrefix = component.kind === "작가" ? "artist" : "lora";
@@ -121,6 +132,15 @@ function ensureSettingsPreviewState() {
 
 /** 신규 Catalog 성분만 기본 범위로 보충하며 기존 프로젝트에서는 선택하지 않습니다. */
 function ensureProjectCatalogPolicies(settings) {
+  if (PERSISTENT_STYLE_WORKSPACE && Array.isArray(persistentWorkspaceMetadata.loraCatalog) && !persistentWorkspaceMetadata.catalogNotice) {
+    const compatibleIdentifiers = new Set();
+    for (const entry of persistentWorkspaceMetadata.loraCatalog) {
+      if (entry.compatible_workflows.includes(settings.pipelineIdentifier)) compatibleIdentifiers.add(`lora:${entry.name.replaceAll("\\", "/")}`);
+    }
+    for (const [identifier, policy] of Object.entries(settings.componentPolicies)) {
+      if (identifier.startsWith("lora:") && !compatibleIdentifiers.has(identifier.replaceAll("\\", "/"))) policy.enabled = false;
+    }
+  }
   for (const component of settingsCatalogComponents()) {
     if (settings.componentPolicies[component.identifier]) continue;
     settings.componentPolicies[component.identifier] = {

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from home_server.database import DATABASE_SCHEMA_VERSION, Database
+from home_server import style_evolution
 from home_server.style_evolution_breeding import breed_component_kind, draw_evolution_children
 from home_server.style_evolution_selection import STYLELAB_SELECTION_POLICY, build_selection_ranking, next_selection_pair
 from home_server.style_projects import encode_snapshot, snapshot_hash
@@ -97,6 +98,38 @@ def rated_population(tmp_path):
         yield server, fake, client, project, plan
     finally:
         client.__exit__(None, None, None)
+
+
+def test_evolution_filters_other_model_loras_before_breeding(rated_population, monkeypatch) -> None:
+    """과거 설정에 다른 모델 LoRA가 있어도 자녀 추첨의 후보에서 먼저 제외합니다."""
+
+    server, fake, client, project, _ = rated_population
+    fake.lora_base_models["other-model.safetensors"] = "MOSS Image"
+
+    async def mixed_model_files() -> list[str]:
+        """정상 부모의 파일과 다른 모델의 파일이 함께 설치된 상태를 만듭니다."""
+
+        return ["example.safetensors", "other-model.safetensors"]
+
+    fake.list_loras = mixed_model_files
+    settings = copy.deepcopy(project["settings"])
+    settings["componentPolicies"]["lora:other-model.safetensors"] = {"enabled": True, "minimumStrength": 0.4, "maximumStrength": 0.8}
+    with server.database._connect() as connection:
+        connection.execute("UPDATE style_projects SET settings_json=? WHERE project_id=?", (encode_snapshot(settings), project["identifier"]))
+    original_draw = style_evolution.draw_evolution_children
+
+    def draw_filtered_children(settings, *arguments, **keyword_arguments):
+        """실제 추첨기에 전달되는 후보 경계를 확인하고 원래 진화 규칙을 실행합니다."""
+
+        assert settings["componentPolicies"]["lora:other-model.safetensors"]["enabled"] is False
+        return original_draw(settings, *arguments, **keyword_arguments)
+
+    monkeypatch.setattr(style_evolution, "draw_evolution_children", draw_filtered_children)
+    plan = prepare_evolution(client, project)
+    assert all(component["identifier"] != "lora:other-model.safetensors" for candidate in plan["candidates"] for component in candidate["components"])
+    with server.database._connect() as connection:
+        stored_settings = json.loads(connection.execute("SELECT settings_json FROM style_projects WHERE project_id=?", (project["identifier"],)).fetchone()[0])
+    assert stored_settings["componentPolicies"]["lora:other-model.safetensors"]["enabled"] is True
 
 
 @pytest.mark.parametrize("selection_policy", [None, STYLELAB_SELECTION_POLICY, "full-ladder-placement-v2"])

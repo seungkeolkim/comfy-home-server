@@ -24,6 +24,7 @@ from .style_projects import ProjectSettings, StyleRevisionConflict, browser_samp
 from .style_random_generation import RandomStyleGenerationPlanInput, combination_selection_fingerprint, draw_initial_combinations
 from .tag_builder import resolve_anima_prompts
 from .workflows import prepare_anima
+from .lora_compatibility import validate_workflow_loras
 
 
 ARTIST_INSERTION_MARKER = "STYLECOMPOSITIONARTISTSLOTFROZEN"
@@ -111,6 +112,18 @@ def combination_letter_label(combination_index: int) -> str:
     return "".join(reversed(letters))
 
 
+def filter_style_lora_policies(settings: dict, catalog: list[dict]) -> None:
+    """실행용 설정 사본에서 대상 모델에 맞지 않는 LoRA를 후보에서 제외합니다."""
+
+    compatible_names = {
+        entry["name"].replace("\\", "/") for entry in catalog
+        if settings["pipelineIdentifier"] in entry["compatible_workflows"]
+    }
+    for identifier, policy in settings["componentPolicies"].items():
+        if identifier.startswith("lora:") and identifier[5:].replace("\\", "/") not in compatible_names:
+            policy["enabled"] = False
+
+
 class StyleGenerationService:
     """생성·관리 Rename을 직렬화하며 실제 작업은 Home Queue를 재사용합니다."""
 
@@ -128,11 +141,13 @@ class StyleGenerationService:
 
         StyleProjectRenameService(self).recover()
 
-    def options(self, project_identifier: str) -> dict:
+    def options(self, project_identifier: str, lora_catalog: list[dict] | None = None) -> dict:
         """저장된 범위 안의 두 강도 예시를 만들고 생성 전에 편집하게 합니다."""
 
         project = self.store.project(project_identifier)
         settings = ProjectSettings(**json.loads(project["settings_json"])).model_dump()
+        if lora_catalog is not None:
+            filter_style_lora_policies(settings, lora_catalog)
         combinations = []
         for strength_fraction in [1 / 3, 2 / 3]:
             components = []
@@ -154,10 +169,12 @@ class StyleGenerationService:
     async def preflight(self, workflow: dict, components: list[dict]) -> None:
         """현재 설치된 LoRA와 실제 Saver 의존 Node를 제출 전에 확인합니다."""
 
-        installed_loras = set(await self.server.comfy.list_loras())
+        selected_loras = []
         for component in components:
-            if component["identifier"].startswith("lora:") and component["identifier"][5:] not in installed_loras:
-                raise ValueError(f"ComfyUI에서 LoRA를 찾을 수 없습니다: {component['identifier'][5:]}")
+            if component["identifier"].startswith("lora:"):
+                selected_loras.append({"name": component["identifier"][5:]})
+        if selected_loras:
+            validate_workflow_loras("anima", selected_loras, await self.server.comfy.lora_catalog())
         required_nodes = set()
 
         def collect_dependencies(node_identifier: str) -> None:
@@ -236,6 +253,8 @@ class StyleGenerationService:
         if project["revision"] != payload.expectedRevision:
             raise StyleRevisionConflict("프로젝트가 변경됐습니다. 저장한 최신 설정으로 다시 계획해 주세요.")
         settings = ProjectSettings(**json.loads(project["settings_json"])).model_dump()
+        if any(identifier.startswith("lora:") and policy["enabled"] for identifier, policy in settings["componentPolicies"].items()):
+            filter_style_lora_policies(settings, await self.server.comfy.lora_catalog())
         selection = {"mode": "manual"}
         if regeneration_source:
             selection = dict(regeneration_source)
