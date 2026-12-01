@@ -102,10 +102,19 @@ function createProjectSettingsPreview(name, promptCases, globalSettings) {
   }
   return {
     name, purpose: "", pipelineIdentifier: globalSettings.pipelineIdentifier,
-    promptCases: structuredClone(promptCases), negativePrompt: "",
+    promptCases: structuredClone(promptCases),
     seed: 42, ...styleWorkflowDefaultSettings(globalSettings.pipelineIdentifier),
     ...componentCountDefaults(globalSettings), componentPolicies, defaultsRevision: globalSettings.revision,
   };
+}
+
+/** 이전 Session의 공통 Negative를 각 Prompt에 한 번 합치고 공통 필드를 제거합니다. */
+function migrateStyleNegativePromptSettings(settings) {
+  const commonNegative = settings.negativePrompt || "";
+  for (const promptCase of settings.promptCases) {
+    promptCase.negativePrompt = [commonNegative, promptCase.negativePrompt || ""].filter(value => value).join("\n");
+  }
+  delete settings.negativePrompt;
 }
 
 /** 이전 Phase 0 Session의 프로젝트와 작성 내용을 유지하며 설정 필드만 보충합니다. */
@@ -166,6 +175,7 @@ function ensureProjectCatalogPolicies(settings) {
 
 /** 기존 생성 조건을 보존하면서 CHS의 비율·CFG 필드 형식으로 보충합니다. */
 function migrateProjectWorkflowOptions(settings) {
+  migrateStyleNegativePromptSettings(settings);
   settings.cfg ??= settings.guidanceScale ?? styleWorkflowDefaultSettings(settings.pipelineIdentifier).cfg;
   delete settings.guidanceScale;
   if (settings.aspectRatio === "custom" || ANIMA_RESOLUTIONS[settings.aspectRatio]) return;
@@ -204,6 +214,7 @@ function settingsPreviewDraft(scope, projectIdentifier = previewState.currentPro
   }
   if (PERSISTENT_STYLE_WORKSPACE && (projectIdentifier === "new-project" || previewState.screen === "create")) {
     previewState.creationSettings ??= newPersistentProjectSettings();
+    migrateStyleNegativePromptSettings(previewState.creationSettings);
     return previewState.creationSettings;
   }
   const project = previewState.projects.find(project => project.identifier === projectIdentifier);
@@ -211,6 +222,7 @@ function settingsPreviewDraft(scope, projectIdentifier = previewState.currentPro
     previewState.projectDraftRevisions[project.identifier] = project.revision;
   }
   previewState.settingsDrafts.projects[project.identifier] ??= structuredClone(project.settings);
+  migrateStyleNegativePromptSettings(previewState.settingsDrafts.projects[project.identifier]);
   return previewState.settingsDrafts.projects[project.identifier];
 }
 
@@ -387,7 +399,8 @@ function projectSettingsPromptMarkup(promptCase, caseIndex) {
     <label class="visually-hidden" for="settings-case-name-${caseIndex}">Prompt ${caseIndex + 1} 이름</label>
     <input id="settings-case-name-${caseIndex}" required maxlength="60" value="${escapeMarkup(promptCase.name)}" data-settings-case="${caseIndex}" data-settings-case-field="name" />
     <button type="button" class="quiet small" data-settings-action="remove-prompt" data-case="${caseIndex}" ${settingsPreviewDraft("project").promptCases.length === 1 ? "disabled" : ""}>제거</button></div>
-    <label for="settings-case-prompt-${caseIndex}">Positive Prompt</label><textarea id="settings-case-prompt-${caseIndex}" required maxlength="3000" data-settings-case="${caseIndex}" data-settings-case-field="prompt">${escapeMarkup(promptCase.prompt)}</textarea>${stylePromptSeedEditorMarkup(promptCase, caseIndex)}</section>`;
+    <label for="settings-case-prompt-${caseIndex}">Positive Prompt</label><textarea id="settings-case-prompt-${caseIndex}" required maxlength="3000" data-settings-case="${caseIndex}" data-settings-case-field="prompt">${escapeMarkup(promptCase.prompt)}</textarea>
+    <label for="settings-case-negative-${caseIndex}">Negative Prompt</label><textarea id="settings-case-negative-${caseIndex}" rows="3" maxlength="6001" data-settings-case="${caseIndex}" data-settings-case-field="negativePrompt">${escapeMarkup(promptCase.negativePrompt || "")}</textarea>${stylePromptSeedEditorMarkup(promptCase, caseIndex)}</section>`;
 }
 
 /** 특정 성분의 허용 여부와 STR 범위를 여러 줄의 프로젝트 설정으로 표시합니다. */
@@ -426,7 +439,6 @@ function renderProjectSettingsPreview() {
       <label for="settings-project-purpose">찾고 싶은 그림체 · 메모</label><textarea id="settings-project-purpose" maxlength="2000" placeholder="예: 전신에서도 선이 선명한 수채 느낌" data-settings-scope="project" data-settings-field="purpose">${escapeMarkup(draft.purpose)}</textarea></section>
     <section class="panel"><h2>함께 비교할 Prompt</h2><p class="form-note settings-section-note">모든 Prompt를 함께 보고 조합 하나를 선택합니다. 한 개부터 시작할 수 있습니다.</p>
       ${draft.promptCases.map(projectSettingsPromptMarkup).join("")}<button type="button" data-settings-action="add-prompt">＋ Prompt 추가</button>
-      <label for="settings-negative-prompt">공통 Negative Prompt</label><textarea id="settings-negative-prompt" maxlength="3000" data-settings-scope="project" data-settings-field="negativePrompt">${escapeMarkup(draft.negativePrompt)}</textarea>
       <p class="form-note">${PERSISTENT_STYLE_WORKSPACE ? '생성한 이미지의 조건은 보존합니다. Prompt 내용·해상도 변경은 후속 재시험에서 지원합니다. 이름은 자유롭게 바꾸고 Seed는 이후 생성부터 적용합니다.' : '현재 예시 이미지는 그대로입니다. 실제 연결 후에는 조건 변경을 별도 평가 구간·Prompt 재시험으로 다룹니다.'}</p></section>
     ${projectWorkflowOptionsMarkup(draft)}
     ${componentCountSettingsMarkup(draft, "project")}
@@ -655,7 +667,7 @@ function handleSettingsPreviewAction(event) {
   }
   if (action === "add-prompt") {
     const draft = settingsPreviewDraft("project");
-    draft.promptCases.push({ name: `Prompt ${draft.promptCases.length + 1}`, prompt: "", scene: "garden" });
+    draft.promptCases.push({ name: `Prompt ${draft.promptCases.length + 1}`, prompt: "", negativePrompt: "", scene: "garden" });
     renderPreview(false);
   }
   if (action === "remove-prompt") {

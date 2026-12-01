@@ -8,6 +8,8 @@ ComfyUI API에 Anima·MOSS Base·MOSS SFT 이미지와 DaSiWa MiniMax H3 영상�
 
 상단의 `일반 생성 / 스타일 구성` 토글로 같은 창에서 작업 공간을 전환합니다. 두 화면은 같은 내비게이션 모양과 로그인 Session을 사용하며, 스타일에 직접 접속해도 공통 로그인 후 원래 화면으로 돌아갑니다. [작업 공간 전환과 초안 보존](docs/workspace_navigation.md)을 참고하세요.
 
+스타일 구성에서는 각 Prompt에 Positive Prompt와 Negative Prompt를 개별 입력합니다. Negative Prompt는 비워 둘 수 있으며, 기존 프로젝트의 공통 Negative Prompt는 각 Prompt의 개별 값 앞에 합쳐 표시합니다. 같은 내용을 저장하면 기존 평가 이력과 Elo를 유지합니다.
+
 Style Lab 복원과 프로젝트별 그림체 탐색을 위한 [설계·원문 Snapshot 문서](docs/style-lab-rebuild/README.md)를 보관합니다. 등록 Workflow 연동, 계보 보존과 일부 잠금, Prompt 재시험·Drop, 세대 복원·독립 분기, Ablation·대표 Prompt/Seed 검증·비교 추천 요구와 Desktop/Mobile 목업을 포함하며, 새 기능은 아직 구현되지 않았습니다.
 
 ## Docker Compose 실행

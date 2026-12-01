@@ -26,6 +26,7 @@ from .tag_builder import resolve_anima_prompts
 from .workflows import MOSS_WORKFLOW_NAMES, prepare_anima, prepare_moss
 from .lora_compatibility import validate_workflow_loras
 from .moss_prompts import parse_moss_json_prompt, populate_moss_wildcards, replace_moss_prompt_marker, resolve_moss_prompts
+from .style_negative_prompts import normalize_style_contract_negatives
 
 
 ARTIST_INSERTION_MARKER = "STYLECOMPOSITIONARTISTSLOTFROZEN"
@@ -332,14 +333,14 @@ class StyleGenerationService:
                 if component["identifier"].startswith("lora:"):
                     component["file_identity"] = identities.get(component["identifier"][5:].replace("\\", "/"))
         resolved_cases = []
-        for case_index, prompt_case in enumerate(contract["prompt_cases"] if not evolution_context else []):
+        resolved_contract_cases = normalize_style_contract_negatives(contract)["prompt_cases"]
+        for case_index, prompt_case in enumerate(resolved_contract_cases if not evolution_context else []):
             case_sampling = prompt_case_sampling_settings(contract["sampling"], prompt_case)
             resolution_seed = random.Random(f"{case_sampling['seed']}:{prompt_case['identifier']}").randrange(2**31)
             protected_prompt = prompt_case["prompt"].replace("{artist}", ARTIST_INSERTION_MARKER)
             if workflow_identifier in MOSS_WORKFLOW_NAMES:
                 protected_prompt = replace_moss_prompt_marker(prompt_case["prompt"], "{artist}", ARTIST_INSERTION_MARKER)
-            body = {"prompt": protected_prompt,
-                    "negative": "\n".join(part for part in [contract["negative_prompt"], prompt_case.get("negativePrompt", "")] if part)}
+            body = {"prompt": protected_prompt, "negative": prompt_case["negativePrompt"]}
             prompt_resolver = resolve_moss_prompts if workflow_identifier in MOSS_WORKFLOW_NAMES else resolve_anima_prompts
             positive_template, negative_template, _, _ = prompt_resolver(body, [], resolution_seed)
             if workflow_identifier in MOSS_WORKFLOW_NAMES:

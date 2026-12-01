@@ -19,6 +19,7 @@ from .output_directories import validate_directory_name
 from .workflows import MOSS_WORKFLOW_NAMES, load_workflows, moss_execution_settings
 from .moss_prompts import parse_moss_json_prompt
 from .style_workflows import STYLE_WORKFLOW_OPTIONS, StyleWorkflowIdentifier, style_workflow_defaults
+from .style_negative_prompts import STYLE_NEGATIVE_PROMPT_MAX_LENGTH, normalize_style_contract_negatives, normalize_style_project_negatives
 
 
 class ComponentRange(BaseModel):
@@ -45,7 +46,7 @@ class PromptCase(BaseModel):
     identifier: str = Field(min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=60)
     prompt: str = Field(min_length=1, max_length=3000)
-    negativePrompt: str = Field(default="", max_length=3000)
+    negativePrompt: str = Field(default="", max_length=STYLE_NEGATIVE_PROMPT_MAX_LENGTH)
     seed: int | None = Field(default=None, ge=0, le=18446744073709551615)
 
 
@@ -74,7 +75,6 @@ class ProjectSettings(ComponentCountSettings):
     purpose: str = Field(default="", max_length=2000)
     pipelineIdentifier: StyleWorkflowIdentifier = "anima"
     promptCases: list[PromptCase] = Field(min_length=1, max_length=20)
-    negativePrompt: str = Field(default="", max_length=3000)
     seed: int = Field(default=42, ge=0, le=18446744073709551615)
     aspectRatio: str = Field(default="2:3", max_length=20)
     width: int = Field(default=576, ge=1, le=8192)
@@ -87,10 +87,11 @@ class ProjectSettings(ComponentCountSettings):
     @model_validator(mode="before")
     @classmethod
     def apply_workflow_defaults(cls, values):
-        """생성 옵션을 생략한 API 요청에도 선택한 모델의 기본값을 적용합니다."""
+        """모델별 기본값과 기존 공통 Negative의 개별 변환을 함께 적용합니다."""
 
         if isinstance(values, dict):
-            return {**style_workflow_defaults(values.get("pipelineIdentifier", "anima")), **values}
+            normalized_values = normalize_style_project_negatives(values)
+            return {**style_workflow_defaults(normalized_values.get("pipelineIdentifier", "anima")), **normalized_values}
         return values
 
     @model_validator(mode="after")
@@ -363,7 +364,12 @@ class StyleProjectStore:
                 ).fetchone()[0])
             contract = self.evaluation_contract(settings, workflow_directory, previous_contract)
             evaluation_identifier = existing["active_evaluation_id"] if existing else uuid.uuid4().hex
-            if previous_contract is None or snapshot_hash(contract) != snapshot_hash(previous_contract):
+            contract_changed = previous_contract is None
+            if previous_contract is not None:
+                current_condition_hash = snapshot_hash(normalize_style_contract_negatives(contract))
+                previous_condition_hash = snapshot_hash(normalize_style_contract_negatives(previous_contract))
+                contract_changed = current_condition_hash != previous_condition_hash
+            if contract_changed:
                 evaluation_identifier = uuid.uuid4().hex
             model_file_name = contract["workflow"]["model_identifier"].replace("\\", "/").rsplit("/", 1)[-1]
             model_folder = Path(model_file_name).stem
@@ -431,7 +437,7 @@ class StyleProjectStore:
             }
         return {
             "schema_version": 1, "workflow": workflow_snapshot, "vote_policy": "prompt-set-bundle-v1",
-            "prompt_cases": StyleProjectStore.frozen_case_labels(settings["promptCases"], previous_contract), "negative_prompt": settings["negativePrompt"],
+            "prompt_cases": StyleProjectStore.frozen_case_labels(settings["promptCases"], previous_contract),
             "sampling": {field: settings[field] for field in ("seed", "width", "height", "steps", "cfg")},
             "prompt_resolution_policy": "freeze-per-case-before-render",
         }

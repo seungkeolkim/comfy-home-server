@@ -22,10 +22,10 @@ def project_settings(name: str = "프로젝트 A") -> dict:
     return {
         "name": name, "purpose": "특정 Prompt의 그림체 탐색", "pipelineIdentifier": "anima",
         "promptCases": [
-            {"identifier": "portrait-case", "name": "인물", "prompt": "portrait, {artist}", "negativePrompt": ""},
-            {"identifier": "garden-case", "name": "정원", "prompt": "garden, {artist}", "negativePrompt": ""},
+            {"identifier": "portrait-case", "name": "인물", "prompt": "portrait, {artist}", "negativePrompt": "low quality"},
+            {"identifier": "garden-case", "name": "정원", "prompt": "garden, {artist}", "negativePrompt": "low quality"},
         ],
-        "negativePrompt": "low quality", "width": 576, "height": 864, "steps": 12, "cfg": 1,
+        "width": 576, "height": 864, "steps": 12, "cfg": 1,
         "componentPolicies": {"artist:example": {"enabled": True, "minimumStrength": 0.4, "maximumStrength": 0.4}},
     }
 

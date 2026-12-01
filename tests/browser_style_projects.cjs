@@ -44,7 +44,8 @@ async function createProject(page, projectName, positivePrompt) {
   await page.locator('#settings-case-prompt-0').fill(positivePrompt);
   await page.locator('[data-settings-action=add-prompt]').click();
   await page.locator('#settings-case-prompt-1').fill('garden, flowers, {artist}');
-  await page.locator('#settings-negative-prompt').fill('low quality');
+  await page.locator('#settings-case-negative-0').fill('low quality');
+  await page.locator('#settings-case-negative-1').fill('low quality');
   await page.locator('#settings-project-aspectRatio').selectOption('custom');
   await page.locator('#settings-project-width').fill('640');
   await page.locator('#settings-project-height').fill('960');
