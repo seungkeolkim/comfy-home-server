@@ -1496,6 +1496,92 @@ function generateBody() {
   };
 }
 
+/** 괄호 안 쉼표와 Escape를 보존하며 변환할 태그와 구분자를 나눕니다. */
+function negativePromptConversionParts(promptText) {
+  const promptParts = [];
+  const closingBrackets = [];
+  const bracketPairs = { "(": ")", "[": "]", "{": "}" };
+  let partStartIndex = 0;
+  let escapedCharacter = false;
+  for (let characterIndex = 0; characterIndex < promptText.length; characterIndex += 1) {
+    const character = promptText[characterIndex];
+    if (escapedCharacter) {
+      escapedCharacter = false;
+      continue;
+    }
+    if (character === "\\") {
+      escapedCharacter = true;
+      continue;
+    }
+    if (bracketPairs[character]) closingBrackets.push(bracketPairs[character]);
+    else if (character === closingBrackets.at(-1)) closingBrackets.pop();
+    if (!closingBrackets.length && [",", "\r", "\n"].includes(character)) {
+      promptParts.push({ text: promptText.slice(partStartIndex, characterIndex), separator: false });
+      promptParts.push({ text: character, separator: true });
+      partStartIndex = characterIndex + 1;
+    }
+  }
+  promptParts.push({ text: promptText.slice(partStartIndex), separator: false });
+  return promptParts;
+}
+
+/** 명시적 가중치가 태그 전체를 감싸는 경우에만 본문과 숫자를 반환합니다. */
+function explicitNegativePromptWeight(promptTag) {
+  const weightedTag = promptTag.match(/^\(([\s\S]+):\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*\)$/);
+  if (!weightedTag) return null;
+  let parenthesesDepth = 0;
+  let escapedCharacter = false;
+  for (let characterIndex = 0; characterIndex < promptTag.length; characterIndex += 1) {
+    const character = promptTag[characterIndex];
+    if (escapedCharacter) {
+      escapedCharacter = false;
+      continue;
+    }
+    if (character === "\\") {
+      escapedCharacter = true;
+      continue;
+    }
+    if (character === "(") parenthesesDepth += 1;
+    if (character === ")") parenthesesDepth -= 1;
+    if (parenthesesDepth === 0 && characterIndex < promptTag.length - 1) return null;
+  }
+  return { prompt: weightedTag[1], weight: weightedTag[2] };
+}
+
+/** Negative의 가중치를 음수로 바꾸거나 NegPip의 음수 가중치를 되돌립니다. */
+function convertNegativePromptWeights(promptText, convertToNegpip) {
+  const convertedParts = [];
+  for (const promptPart of negativePromptConversionParts(promptText)) {
+    if (promptPart.separator || !promptPart.text.trim()) {
+      convertedParts.push(promptPart.text);
+      continue;
+    }
+    const promptTag = promptPart.text.trim();
+    const weightedTag = explicitNegativePromptWeight(promptTag);
+    let convertedTag = promptTag;
+    if (convertToNegpip) {
+      const promptContent = weightedTag ? weightedTag.prompt : promptTag;
+      const weightMagnitude = weightedTag ? weightedTag.weight.replace(/^[+-]/, "") : "1";
+      convertedTag = `(${promptContent}:-${weightMagnitude})`;
+    } else if (weightedTag && weightedTag.weight.startsWith("-")) {
+      const weightMagnitude = weightedTag.weight.slice(1);
+      convertedTag = Number(weightMagnitude) === 1 ? weightedTag.prompt : `(${weightedTag.prompt}:${weightMagnitude})`;
+    }
+    const leadingWhitespace = promptPart.text.match(/^\s*/)[0];
+    const trailingWhitespace = promptPart.text.match(/\s*$/)[0];
+    convertedParts.push(leadingWhitespace + convertedTag + trailingWhitespace);
+  }
+  return convertedParts.join("");
+}
+
+/** 생성 화면의 Negative 입력만 변환하고 태그·Preset 변경 표시를 갱신합니다. */
+function convertGenerationNegativePrompt(convertToNegpip) {
+  const negativePromptField = element("generate-negative");
+  negativePromptField.value = convertNegativePromptWeights(negativePromptField.value, convertToNegpip);
+  negativePromptField.dispatchEvent(new Event("input", { bubbles: true }));
+  negativePromptField.focus();
+}
+
 
 /** 원본 입력의 단독 구분자 줄만 해석하고 단일 Prompt의 공백과 줄바꿈은 보존합니다. */
 function animaPromptSections(promptText) {
@@ -4695,6 +4781,8 @@ function bindEvents() {
   element("generate-anima-prompt").addEventListener("input", renderGenerateTagGroups);
   element("generate-count").addEventListener("input", updateGenerationSubmitButtonLabel);
   element("generate-negative").addEventListener("input", renderGenerateTagGroups);
+  element("negative-prompt-to-negpip-button").addEventListener("click", () => convertGenerationNegativePrompt(true));
+  element("negpip-to-negative-prompt-button").addEventListener("click", () => convertGenerationNegativePrompt(false));
   element("generate-minimax-prompt").addEventListener("input", renderGenerateTagGroups);
   for (const identifier of ["generate-anima-prompt", "generate-negative", "generate-minimax-prompt"]) {
     element(identifier).addEventListener("input", renderGenerationPromptStatus);

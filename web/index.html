@@ -184,6 +184,10 @@
                   rows="2"
                   placeholder="선택한 이미지 모델에 전달할 Negative Prompt"
                 ></textarea>
+                <div class="inline-actions" role="group" aria-label="Negative Prompt 가중치 변환">
+                  <button id="negative-prompt-to-negpip-button" class="button subtle small" type="button" aria-controls="generate-negative">부정 프롬프트 → NegPip</button>
+                  <button id="negpip-to-negative-prompt-button" class="button subtle small" type="button" aria-controls="generate-negative">NegPip → 부정 프롬프트</button>
+                </div>
               </div>
               <div id="minimax-prompt-fields" class="stack hidden">
                 <label for="generate-minimax-prompt">MiniMax 영상 Prompt</label>
