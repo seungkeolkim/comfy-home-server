@@ -21,8 +21,8 @@ async function verifyNegativePromptWeights(browser, viewport) {
     await page.route("**/*", createPromptHandler(fixtures));
     await page.goto("http://home-server.test/");
     const negativePromptField = page.locator("#generate-negative");
-    const forwardButton = page.getByRole("button", { name: "부정 프롬프트 → NegPip", exact: true });
-    const reverseButton = page.getByRole("button", { name: "NegPip → 부정 프롬프트", exact: true });
+    const forwardButton = page.getByRole("button", { name: "to NegPip", exact: true });
+    const reverseButton = page.getByRole("button", { name: "to 부정프롬프트", exact: true });
     await expect(forwardButton).toBeVisible();
     await expect(reverseButton).toBeVisible();
     await page.locator("#generate-preset").selectOption("portrait");

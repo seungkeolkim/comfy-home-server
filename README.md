@@ -93,7 +93,7 @@ Anima의 API·UI Workflow에는 ComfyUI-ppm의 `CLIP NegPip` (`CLIPNegPip`)가 L
 
 CFG `1`에서 개념을 억제하려면 **Positive Prompt**에 `portrait, (blurry:-1), (bad anatomy:-1)`처럼 음수 가중치를 적습니다. NegPiP가 해당 token의 attention value 부호를 뒤집는 방식이며, 일반적인 Negative Prompt의 CFG 연산과는 다릅니다. 별도 Negative Prompt 입력은 그대로 유지하며 Positive로 자동 이동하거나 가중치를 변환하지 않습니다. 따라서 CFG `1`에서 별도 Negative Prompt의 내용이 반영되도록 만드는 기능은 아닙니다. 가중치에 따른 실제 효과는 모델·Prompt에 따라 달라집니다.
 
-생성 탭의 Negative Prompt 아래 `부정 프롬프트 → NegPip`와 `NegPip → 부정 프롬프트` 버튼은 해당 입력창의 문법을 변환합니다. `shoes, (socks:1.2)`와 `(shoes:-1), (socks:-1.2)`를 서로 바꾸며 가중치·줄바꿈을 유지합니다. 변환한 NegPip 문구는 사용할 Positive Prompt 위치에 붙여 넣습니다.
+생성 탭의 Negative Prompt 아래 `to NegPip`와 `to 부정프롬프트` 버튼은 해당 입력창의 문법을 변환합니다. `shoes, (socks:1.2)`와 `(shoes:-1), (socks:-1.2)`를 서로 바꾸며 가중치·줄바꿈을 유지합니다. 변환한 NegPip 문구는 사용할 Positive Prompt 위치에 붙여 넣습니다.
 
 생성 화면과 태그 관리 화면의 그룹은 한국어 이름순으로, 그룹 안의 태그 항목은 화면 이름순으로 표시합니다. 숫자가 포함된 이름은 자연스러운 숫자 순서로 정렬합니다.
 
