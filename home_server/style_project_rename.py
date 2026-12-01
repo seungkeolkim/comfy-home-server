@@ -27,6 +27,8 @@ class StyleProjectRenameService:
             project = self.generation_service.store.project(project_identifier)
             old_settings = json.loads(project["settings_json"])
             binding = json.loads(project["storage_binding_json"])
+            if binding["state"] == "created" and old_settings["pipelineIdentifier"] != payload.settings.pipelineIdentifier:
+                raise ValueError("생성 이력이 있는 프로젝트의 모델은 고정됩니다. 다른 모델은 새 프로젝트에서 선택해 주세요.")
             with self.server.database._connect() as connection:
                 operation = connection.execute("SELECT * FROM style_project_renames WHERE operation_id=?", (payload.operationIdentifier,)).fetchone()
             if operation:

@@ -143,7 +143,7 @@ function renderCandidateDetailPreview() {
   if (!candidate) return '<section class="panel"><h1>그림체를 선택해 주세요</h1><p class="muted">현재 프로젝트의 그림체 목록에서 상세를 열 수 있습니다.</p><button data-action="navigate" data-screen="candidates">그림체 보기</button></section>';
   const entry = calculateRankingPreview(project).find(item => item.candidate.identifier === candidate.identifier);
   const saved = project.savedCandidates.includes(candidate.identifier);
-  const components = settingsCatalogComponents().filter(component => candidate.components[component.identifier]);
+  const components = settingsCatalogComponents(currentProject().settings).filter(component => candidate.components[component.identifier]);
   const returnLabel = context.returnScreen === "compare" ? "선별로 돌아가기" : "그림체로 돌아가기";
   return `<div class="page-heading"><div><p class="eyebrow">${escapeMarkup(project.name)} · 1세대 · 예시 조합</p><h1>${escapeMarkup(candidate.name)}</h1><p class="muted">${entry.rank ? `${entry.rank}위 · ` : ""}${rankingPreviewStatus(entry, project)}</p></div><button data-ranking-action="return-from-detail">← ${returnLabel}</button></div>
     <div class="ranking-detail-statistics"><div><span>Elo · 예시</span><strong>${rankingRatingLabel(entry)}</strong></div><div><span>평가 전적</span><strong>${entry.wins}승 ${entry.losses}패</strong><small>${entry.matches}회 평가 · Skip ${entry.skips}회</small></div><button data-ranking-action="toggle-detail-save" aria-pressed="${saved}">${saved ? "★ 보관됨" : "☆ 이 그림체 보관"}</button></div>

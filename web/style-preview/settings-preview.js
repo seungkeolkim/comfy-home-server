@@ -48,9 +48,14 @@ function createGlobalSettingsPreview() {
 }
 
 /** 고정 예시 성분과 이번 탭에서 등록한 작가를 같은 Catalog로 조회합니다. */
-function settingsCatalogComponents(globalSettings = previewState.globalSettings) {
-  if (PERSISTENT_STYLE_WORKSPACE) return [...persistentWorkspaceMetadata.components, ...(globalSettings.additionalArtists || [])];
-  return [...sampleComponents, ...(globalSettings.additionalArtists || [])];
+function settingsCatalogComponents(settings = previewState.globalSettings) {
+  const artists = settings.additionalArtists || previewState.globalSettings.additionalArtists || [];
+  if (PERSISTENT_STYLE_WORKSPACE) {
+    const components = persistentWorkspaceMetadata.components.filter(component =>
+      isStyleLoraCompatible(component.identifier, settings.pipelineIdentifier));
+    return [...components, ...artists];
+  }
+  return [...sampleComponents, ...artists];
 }
 
 /** 과거 조합의 LoRA도 현재 프로젝트 모델에 맞을 때만 다시 선택하게 합니다. */
@@ -62,6 +67,17 @@ function isStyleLoraCompatible(componentIdentifier, workflowIdentifier) {
       entry.name.replaceAll("\\", "/") === normalizedName && entry.compatible_workflows.includes(workflowIdentifier));
   }
   return persistentWorkspaceMetadata.components.some(component => component.identifier.replaceAll("\\", "/") === `lora:${normalizedName}`);
+}
+
+/** 서버에 등록된 스타일 모델의 기본값을 읽고 기존 Anima 예시의 초기값을 보존합니다. */
+function styleWorkflowDefaultSettings(workflowIdentifier) {
+  const registered = PERSISTENT_STYLE_WORKSPACE
+    ? persistentWorkspaceMetadata.workflows.find(workflow => workflow.identifier === workflowIdentifier) : null;
+  if (registered?.defaultSettings) return structuredClone(registered.defaultSettings);
+  if (["moss_base", "moss_sft"].includes(workflowIdentifier)) {
+    return { aspectRatio: "2:3", width: 1024, height: 1536, steps: 50, cfg: 3 };
+  }
+  return { aspectRatio: "2:3", width: 576, height: 864, steps: 12, cfg: 1 };
 }
 
 /** 성분 종류에 맞는 기본 STR 범위를 독립된 값으로 반환합니다. */
@@ -87,8 +103,7 @@ function createProjectSettingsPreview(name, promptCases, globalSettings) {
   return {
     name, purpose: "", pipelineIdentifier: globalSettings.pipelineIdentifier,
     promptCases: structuredClone(promptCases), negativePrompt: "",
-    seed: 42, aspectRatio: "2:3", steps: 12, cfg: 1,
-    width: ANIMA_RESOLUTIONS["2:3"][0][0], height: ANIMA_RESOLUTIONS["2:3"][0][1],
+    seed: 42, ...styleWorkflowDefaultSettings(globalSettings.pipelineIdentifier),
     ...componentCountDefaults(globalSettings), componentPolicies, defaultsRevision: globalSettings.revision,
   };
 }
@@ -141,7 +156,7 @@ function ensureProjectCatalogPolicies(settings) {
       if (identifier.startsWith("lora:") && !compatibleIdentifiers.has(identifier.replaceAll("\\", "/"))) policy.enabled = false;
     }
   }
-  for (const component of settingsCatalogComponents()) {
+  for (const component of settingsCatalogComponents(settings)) {
     if (settings.componentPolicies[component.identifier]) continue;
     settings.componentPolicies[component.identifier] = {
       ...settingsComponentRange(component, previewState.globalSettings), enabled: false,
@@ -151,7 +166,7 @@ function ensureProjectCatalogPolicies(settings) {
 
 /** 기존 생성 조건을 보존하면서 CHS의 비율·CFG 필드 형식으로 보충합니다. */
 function migrateProjectWorkflowOptions(settings) {
-  settings.cfg ??= settings.guidanceScale ?? 1;
+  settings.cfg ??= settings.guidanceScale ?? styleWorkflowDefaultSettings(settings.pipelineIdentifier).cfg;
   delete settings.guidanceScale;
   if (settings.aspectRatio === "custom" || ANIMA_RESOLUTIONS[settings.aspectRatio]) return;
   settings.aspectRatio = "custom";
@@ -232,7 +247,7 @@ function renderGlobalSettingsPreview() {
   const draft = settingsPreviewDraft("global");
   return `${settingsHeadingMarkup("global")}<form id="global-settings-form" class="form-layout settings-form">
     <section class="panel"><h2>모델·Pipeline별 성분</h2><label for="settings-pipeline">Pipeline</label>
-      <select id="settings-pipeline" data-settings-scope="global" data-settings-field="pipelineIdentifier">${PERSISTENT_STYLE_WORKSPACE ? persistentWorkflowOptions(draft.pipelineIdentifier) : '<option value="anima-preview">Anima Turbo · 화면 예시</option><option disabled>Moss · 등록·호환성 연결 예정</option>'}</select>
+      <select id="settings-pipeline" data-settings-scope="global" data-settings-field="pipelineIdentifier">${PERSISTENT_STYLE_WORKSPACE ? persistentWorkflowOptions(draft.pipelineIdentifier) : '<option value="anima-preview">Anima Turbo · 화면 예시</option><option disabled>MOSS Base · 실제 스타일 구성에서 사용</option><option disabled>MOSS SFT · 실제 스타일 구성에서 사용</option>'}</select>
       <p class="form-note">${PERSISTENT_STYLE_WORKSPACE ? 'CHS 등록 이미지 Workflow와 ComfyUI 설치 LoRA 목록입니다. 파일 존재는 모델 호환성 검증과 구분하며, 사용할 LoRA를 직접 선택합니다.' : '아래는 호환성이 확인됐다고 가정한 예시 Catalog입니다. 실제 설치 파일이나 등록 Workflow 목록이 아닙니다.'}</p>
       ${globalComponentGroupMarkup("작가", "작가 태그", "artist")}
       ${globalComponentGroupMarkup("LoRA", "LoRA", "lora")}</section>
@@ -391,7 +406,8 @@ function projectComponentPolicyMarkup(component, componentIndex) {
 /** 프로젝트 성분을 종류별로 묶되 각 성분의 여유 공간과 독립된 입력 행을 유지합니다. */
 function projectComponentGroupMarkup(kind, title, groupIdentifier) {
   const componentMarkup = [];
-  const entries = [...settingsCatalogComponents().entries()].filter(([, component]) => component.kind === kind);
+  const draft = settingsPreviewDraft("project");
+  const entries = [...settingsCatalogComponents(draft).entries()].filter(([, component]) => component.kind === kind);
   for (const [componentIndex, component] of sortProjectComponentEntries(entries, groupIdentifier)) {
     componentMarkup.push(projectComponentPolicyMarkup(component, componentIndex));
   }
@@ -426,8 +442,12 @@ function renderProjectSettingsPreview() {
 /** CHS의 이미지 Workflow 옵션과 같은 항목·순서·해상도 후보를 표시합니다. */
 function projectWorkflowOptionsMarkup(draft) {
   const isCustom = draft.aspectRatio === "custom";
+  const project = PERSISTENT_STYLE_WORKSPACE && previewState.screen !== "create" ? currentProject() : null;
+  const submittedPlans = project ? currentStyleGenerationState(project.identifier).results?.plans || [] : [];
+  const modelLocked = project?.storageBinding?.state === "created" || submittedPlans.some(plan => Boolean(plan.jobIdentifiers?.length));
   return `<section class="panel settings-workflow-options"><h2>Workflow 옵션</h2>
-    <label for="settings-project-pipeline">Workflow</label><select id="settings-project-pipeline" data-settings-scope="project" data-settings-field="pipelineIdentifier">${PERSISTENT_STYLE_WORKSPACE ? persistentWorkflowOptions(draft.pipelineIdentifier) : '<option value="anima-preview">Anima Turbo V9 · 이미지</option><option disabled>Moss · 등록 후 선택 가능</option>'}</select>
+    <label for="settings-project-pipeline">Workflow</label><select id="settings-project-pipeline" data-settings-scope="project" data-settings-field="pipelineIdentifier" ${modelLocked ? "disabled" : ""}>${PERSISTENT_STYLE_WORKSPACE ? persistentWorkflowOptions(draft.pipelineIdentifier) : '<option value="anima-preview">Anima Turbo V9 · 이미지</option><option disabled>MOSS Base · 실제 스타일 구성에서 사용</option><option disabled>MOSS SFT · 실제 스타일 구성에서 사용</option>'}</select>
+    ${modelLocked ? '<p class="form-note">생성 이력이 있는 프로젝트의 모델은 고정됩니다. 다른 모델은 새 프로젝트에서 선택해 주세요.</p>' : ""}
     <div class="form-row"><div><label for="settings-project-aspectRatio">비율</label><select id="settings-project-aspectRatio" data-settings-scope="project" data-settings-field="aspectRatio">${ANIMA_ASPECT_RATIO_OPTIONS.map(option => `<option value="${option.value}" ${option.value === draft.aspectRatio ? "selected" : ""}>${option.label}</option>`).join("")}</select></div>
       <div><label for="settings-project-resolution">해상도</label><select id="settings-project-resolution" data-settings-resolution ${isCustom ? "disabled" : ""}>${projectResolutionOptionsMarkup(draft)}</select></div></div>
     <div class="form-row">
@@ -501,7 +521,7 @@ function validateSettingsPreview(scope, draft) {
   if (!draft.name.trim() || draft.promptCases.some(promptCase => !promptCase.name.trim() || !promptCase.prompt.trim())) {
     return "프로젝트 이름과 각 Prompt의 이름·내용을 입력해 주세요.";
   }
-  for (const component of settingsCatalogComponents()) {
+  for (const component of settingsCatalogComponents(draft)) {
     const policy = draft.componentPolicies[component.identifier];
     if (!policy.enabled) continue;
     if (previewState.globalSettings.availableComponents[component.identifier] === false) return `${component.name}: 글로벌 설정에서 사용 불가입니다. 이 프로젝트의 사용을 해제하거나 글로벌 설정을 확인해 주세요.`;
@@ -524,7 +544,7 @@ function renderSettingsDefaultsPreview() {
   const draft = settingsPreviewDraft("project");
   const globalSettings = previewState.globalSettings;
   const defaultChanges = [];
-  for (const component of settingsCatalogComponents()) {
+  for (const component of settingsCatalogComponents(draft)) {
     const previousRange = draft.componentPolicies[component.identifier];
     const nextRange = settingsComponentRange(component, globalSettings);
     defaultChanges.push(`<li><strong>${escapeMarkup(component.name)}</strong><span>STR ${previousRange.minimumStrength} ~ ${previousRange.maximumStrength} → ${nextRange.minimumStrength} ~ ${nextRange.maximumStrength}</span></li>`);
@@ -548,7 +568,7 @@ function applySettingsDefaultsPreview() {
   const draft = settingsPreviewDraft("project");
   const updatedDraft = structuredClone(draft);
   Object.assign(updatedDraft, componentCountDefaults(previewState.globalSettings));
-  for (const component of settingsCatalogComponents()) {
+  for (const component of settingsCatalogComponents(draft)) {
     Object.assign(updatedDraft.componentPolicies[component.identifier], settingsComponentRange(component, previewState.globalSettings));
   }
   const errorMessage = validateSettingsPreview("project", updatedDraft);
@@ -572,6 +592,7 @@ function handleSettingsPreviewInput(event) {
   const scope = form.id === "global-settings-form" ? "global" : "project";
   // 프로젝트 전환 직후 늦게 전달된 change도 입력을 작성한 프로젝트에 귀속합니다.
   const draft = settingsPreviewDraft(scope, form.dataset.settingsProject);
+  const previousWorkflowIdentifier = draft.pipelineIdentifier;
   if (field.id === "artist-bulk-input") {
     previewState.artistBulkInput = field.value;
     previewState.artistBulkRegistrationResult = "";
@@ -582,6 +603,14 @@ function handleSettingsPreviewInput(event) {
     let fieldValue = field.value;
     if (field.type === "number" && field.value !== "") fieldValue = Number(field.value);
     draft[field.dataset.settingsField] = fieldValue;
+    if (field.dataset.settingsField === "pipelineIdentifier" && scope === "project") {
+      const previousDefaults = styleWorkflowDefaultSettings(previousWorkflowIdentifier);
+      const nextDefaults = styleWorkflowDefaultSettings(draft.pipelineIdentifier);
+      for (const name of ["width", "height", "steps", "cfg", "aspectRatio"]) {
+        if (draft[name] === previousDefaults[name]) draft[name] = nextDefaults[name];
+      }
+      ensureProjectCatalogPolicies(draft);
+    }
     if (field.dataset.settingsField === "seed") updateInheritedStylePromptSeedInputs(form);
     if (field.dataset.settingsField === "aspectRatio") {
       if (draft.aspectRatio !== "custom") {
@@ -610,6 +639,7 @@ function handleSettingsPreviewInput(event) {
     }
   }
   persistPreviewSession();
+  if (field.dataset.settingsField === "pipelineIdentifier") renderPreview(false);
   if (PERSISTENT_STYLE_WORKSPACE) updatePersistentSettingsStatus("미저장 변경");
 }
 
@@ -678,7 +708,7 @@ function submitSettingsPreview(event) {
     const project = currentProject();
     project.settings = structuredClone(draft);
     project.name = draft.name.trim();
-    project.excludedComponents = settingsCatalogComponents().filter(component => !draft.componentPolicies[component.identifier].enabled).map(component => component.identifier);
+    project.excludedComponents = settingsCatalogComponents(draft).filter(component => !draft.componentPolicies[component.identifier].enabled).map(component => component.identifier);
     delete previewState.settingsDrafts.projects[project.identifier];
   }
   renderPreview(false);

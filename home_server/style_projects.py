@@ -16,7 +16,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .output_directories import validate_directory_name
-from .workflows import load_workflows
+from .workflows import MOSS_WORKFLOW_NAMES, load_workflows, moss_execution_settings
+from .moss_prompts import parse_moss_json_prompt
+from .style_workflows import STYLE_WORKFLOW_OPTIONS, StyleWorkflowIdentifier, style_workflow_defaults
 
 
 class ComponentRange(BaseModel):
@@ -70,7 +72,7 @@ class ProjectSettings(ComponentCountSettings):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     name: str = Field(min_length=1, max_length=80)
     purpose: str = Field(default="", max_length=2000)
-    pipelineIdentifier: Literal["anima"] = "anima"
+    pipelineIdentifier: StyleWorkflowIdentifier = "anima"
     promptCases: list[PromptCase] = Field(min_length=1, max_length=20)
     negativePrompt: str = Field(default="", max_length=3000)
     seed: int = Field(default=42, ge=0, le=18446744073709551615)
@@ -81,6 +83,15 @@ class ProjectSettings(ComponentCountSettings):
     cfg: float = Field(default=1, ge=0, le=100)
     componentPolicies: dict[str, ComponentRange] = Field(default_factory=dict, max_length=5000)
     defaultsRevision: int = Field(default=1, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def apply_workflow_defaults(cls, values):
+        """생성 옵션을 생략한 API 요청에도 선택한 모델의 기본값을 적용합니다."""
+
+        if isinstance(values, dict):
+            return {**style_workflow_defaults(values.get("pipelineIdentifier", "anima")), **values}
+        return values
 
     @model_validator(mode="after")
     def validate_project(self):
@@ -95,6 +106,10 @@ class ProjectSettings(ComponentCountSettings):
             if prompt_case.identifier in case_identifiers:
                 raise ValueError("Prompt Case ID가 중복되었습니다.")
             case_identifiers.add(prompt_case.identifier)
+            if self.pipelineIdentifier in MOSS_WORKFLOW_NAMES:
+                parse_moss_json_prompt(prompt_case.prompt)
+        if self.pipelineIdentifier in MOSS_WORKFLOW_NAMES:
+            moss_execution_settings(self.model_dump(include={"width", "height", "steps", "cfg"}))
         for component_identifier in self.componentPolicies:
             if not component_identifier.startswith(("artist:", "lora:")):
                 raise ValueError("알 수 없는 성분 Identifier입니다.")
@@ -145,7 +160,7 @@ class GlobalStyleSettings(ComponentCountSettings):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     revision: int = Field(default=1, ge=1)
-    pipelineIdentifier: Literal["anima"] = "anima"
+    pipelineIdentifier: StyleWorkflowIdentifier = "anima"
     artistMinimumStrength: float = Field(default=0.4, ge=-20, le=20)
     artistMaximumStrength: float = Field(default=1.2, ge=-20, le=20)
     loraMinimumStrength: float = Field(default=0.4, ge=-20, le=20)
@@ -335,6 +350,10 @@ class StyleProjectStore:
                     raise StyleRevisionConflict("준비·진행 중인 진화를 확정하거나 취소한 뒤 프로젝트 설정을 변경해 주세요.")
                 if payload.expectedRevision != existing["revision"]:
                     raise StyleRevisionConflict("다른 탭에서 프로젝트를 변경했습니다. 초안을 보존한 채 다시 불러와 주세요.")
+                previous_settings = json.loads(existing["settings_json"])
+                previous_binding = json.loads(existing["storage_binding_json"])
+                if settings["pipelineIdentifier"] != previous_settings["pipelineIdentifier"] and previous_binding["state"] == "created":
+                    raise ValueError("생성 이력이 있는 프로젝트의 모델은 고정됩니다. 다른 모델은 새 프로젝트에서 선택해 주세요.")
             project_identifier = existing["project_id"] if existing else uuid.uuid4().hex
             previous_contract = None
             if existing:
@@ -400,12 +419,12 @@ class StyleProjectStore:
     def evaluation_contract(settings: dict, workflow_directory: Path, previous_contract: dict | None) -> dict:
         """재현할 Workflow와 Case별 조건을 표시명·탐색 범위와 분리해 고정합니다."""
 
-        if previous_contract:
+        if previous_contract and previous_contract["workflow"]["identifier"] == settings["pipelineIdentifier"]:
             workflow_snapshot = previous_contract["workflow"]
         else:
             api_workflow, ui_workflow = load_workflows(workflow_directory, settings["pipelineIdentifier"])
             workflow_snapshot = {
-                "identifier": settings["pipelineIdentifier"], "adapter_version": "anima-current-v1",
+                "identifier": settings["pipelineIdentifier"], "adapter_version": STYLE_WORKFLOW_OPTIONS[settings["pipelineIdentifier"]]["adapter_version"],
                 "api": api_workflow, "ui": ui_workflow,
                 "api_hash": snapshot_hash(api_workflow), "ui_hash": snapshot_hash(ui_workflow),
                 "model_identifier": api_workflow["1"]["inputs"]["unet_name"],

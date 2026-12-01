@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 
 from .lora_compatibility import validate_workflow_loras
 from .style_projects import GlobalStyleSettings, ProjectPromptSeedInput, ProjectSettings, ProjectWriteInput, StyleRevisionConflict
-from .workflows import load_workflows
+from .style_workflows import STYLE_WORKFLOW_OPTIONS, registered_style_workflows
 from .style_generation import StyleCandidateFavoriteInput, StyleGenerationPlanInput, StyleGenerationSubmitInput, StylePromptRegenerationInput
 from .style_random_generation import RandomStyleGenerationPlanInput
 from .style_project_rename import StyleProjectRenameService
@@ -30,12 +30,12 @@ def create_style_project_router(server) -> APIRouter:
     async def style_workspace():
         """등록 이미지 Workflow와 설치 LoRA 목록을 프로젝트 설정과 함께 제공합니다."""
 
-        api_workflow, _ = await asyncio.to_thread(load_workflows, server.config.workflow_directory, "anima")
+        workflows = await asyncio.to_thread(registered_style_workflows, server.config.workflow_directory)
         catalog_notice = ""
         lora_catalog = []
         try:
             lora_catalog = await server.comfy.lora_catalog()
-            lora_files = [entry["name"] for entry in lora_catalog if "anima" in entry["compatible_workflows"]]
+            lora_files = [entry["name"] for entry in lora_catalog if set(entry["compatible_workflows"]) & STYLE_WORKFLOW_OPTIONS.keys()]
         except Exception as exception:
             LOGGER.warning("스타일 설정 LoRA 목록 조회 실패: %s", type(exception).__name__)
             lora_files = []
@@ -43,11 +43,7 @@ def create_style_project_router(server) -> APIRouter:
         return {
             "projects": await asyncio.to_thread(server.database.style_projects.list_projects),
             "globalSettings": await asyncio.to_thread(server.database.style_projects.global_settings),
-            "workflows": [{
-                "identifier": "anima", "name": "Anima", "outputKind": "image",
-                "modelIdentifier": api_workflow["1"]["inputs"]["unet_name"],
-                "supportedSettings": ["width", "height", "steps", "cfg"],
-            }],
+            "workflows": workflows,
             "components": [{"identifier": f"lora:{file_name}", "name": file_name, "kind": "LoRA"} for file_name in lora_files],
             "loraCatalog": lora_catalog,
             "catalogNotice": catalog_notice,

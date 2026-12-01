@@ -230,7 +230,7 @@ def test_concurrent_preview_duplicate_is_rejected_before_commit(tmp_path, monkey
         original_preflight = generation_service.preflight
         competing_plan = None
 
-        async def preflight_with_competing_plan(workflow, components):
+        async def preflight_with_competing_plan(workflow, components, workflow_identifier="anima"):
             """첫 계획의 비동기 사전 검사 사이에 경쟁 계획을 확정합니다."""
 
             nonlocal competing_plan
@@ -238,7 +238,7 @@ def test_concurrent_preview_duplicate_is_rejected_before_commit(tmp_path, monkey
             from home_server.style_random_generation import RandomStyleGenerationPlanInput
 
             competing_plan = await generation_service.create_plan(project["identifier"], RandomStyleGenerationPlanInput(**random_plan_input(project, 1)))
-            await original_preflight(workflow, components)
+            await original_preflight(workflow, components, workflow_identifier)
 
         monkeypatch.setattr(generation_service, "preflight", preflight_with_competing_plan)
         response = client.post(f"/api/style-projects/{project['identifier']}/random-generation-plans", json=random_plan_input(project, 1))

@@ -25,6 +25,30 @@ def parse_moss_json_prompt(prompt_text: str) -> dict | list | None:
     return parsed_prompt if isinstance(parsed_prompt, (dict, list)) else None
 
 
+def replace_moss_prompt_marker(prompt_text: str, marker: str, replacement: str) -> str:
+    """일반 Prompt나 JSON 문자열 값의 슬롯만 치환하며 키와 좌표를 보존합니다."""
+
+    parsed_prompt = parse_moss_json_prompt(prompt_text)
+    if parsed_prompt is None:
+        return prompt_text.replace(marker, replacement)
+
+    def replace_json_value(value: Any) -> Any:
+        """작가 태그의 인용부호와 괄호를 JSON 문자열로 안전하게 저장합니다."""
+
+        if isinstance(value, str):
+            return value.replace(marker, replacement)
+        if isinstance(value, list):
+            return [replace_json_value(item) for item in value]
+        if isinstance(value, dict):
+            return {key: replace_json_value(item) for key, item in value.items()}
+        return value
+
+    replaced_prompt = replace_json_value(parsed_prompt)
+    if replaced_prompt == parsed_prompt:
+        return prompt_text
+    return json.dumps(replaced_prompt, ensure_ascii=False)
+
+
 def resolve_moss_prompts(
     body: dict[str, Any], selected_tags: list[dict[str, Any]], seed: int,
 ) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]]]:

@@ -23,8 +23,9 @@ from .style_lora_strength_policy import (
 from .style_projects import ProjectSettings, StyleRevisionConflict, browser_sampling_settings, encode_snapshot, prompt_case_sampling_settings, snapshot_hash
 from .style_random_generation import RandomStyleGenerationPlanInput, combination_selection_fingerprint, draw_initial_combinations
 from .tag_builder import resolve_anima_prompts
-from .workflows import prepare_anima
+from .workflows import MOSS_WORKFLOW_NAMES, prepare_anima, prepare_moss
 from .lora_compatibility import validate_workflow_loras
+from .moss_prompts import parse_moss_json_prompt, populate_moss_wildcards, replace_moss_prompt_marker, resolve_moss_prompts
 
 
 ARTIST_INSERTION_MARKER = "STYLECOMPOSITIONARTISTSLOTFROZEN"
@@ -85,7 +86,7 @@ class StylePromptGenerationPlanInput(StyleGenerationPlanInput):
     combinations: list[FixedCombination] = Field(min_length=1, max_length=MAXIMUM_RANDOM_COMBINATION_COUNT)
 
 
-def compose_artist_prompt(common_prompt: str, components: list[dict]) -> str:
+def compose_artist_prompt(common_prompt: str, components: list[dict], workflow_identifier: str = "anima") -> str:
     """작가 슬롯만 조합별로 치환하고 LoRA는 Prompt에 쓰지 않습니다."""
 
     artist_terms = []
@@ -96,6 +97,17 @@ def compose_artist_prompt(common_prompt: str, components: list[dict]) -> str:
         artist_name = artist_name.replace("(", "\\(").replace(")", "\\)")
         artist_terms.append(f"(@{artist_name}:{component['strength']:g})")
     artist_prompt = ", ".join(artist_terms)
+    if workflow_identifier in MOSS_WORKFLOW_NAMES:
+        layout_prompt = parse_moss_json_prompt(common_prompt)
+        if layout_prompt is not None:
+            replaced_prompt = replace_moss_prompt_marker(common_prompt, ARTIST_INSERTION_MARKER, artist_prompt)
+            if replaced_prompt != common_prompt or not artist_prompt:
+                return replaced_prompt
+            summary = layout_prompt.get("summary") if isinstance(layout_prompt, dict) else None
+            if isinstance(summary, dict) and isinstance(summary.get("caption"), str):
+                summary["caption"] = ", ".join(part for part in [summary["caption"], artist_prompt] if part)
+                return json.dumps(layout_prompt, ensure_ascii=False)
+            raise ValueError("JSON Prompt의 문자열 값에 {artist} 작가 슬롯을 넣어 주세요.")
     if ARTIST_INSERTION_MARKER in common_prompt:
         return common_prompt.replace(ARTIST_INSERTION_MARKER, artist_prompt)
     return ", ".join(part for part in [common_prompt, artist_prompt] if part)
@@ -166,7 +178,7 @@ class StyleGenerationService:
             combinations = combinations[:1]
         return {"projectRevision": project["revision"], "settings": browser_sampling_settings(settings), "combinations": combinations}
 
-    async def preflight(self, workflow: dict, components: list[dict]) -> None:
+    async def preflight(self, workflow: dict, components: list[dict], workflow_identifier: str = "anima") -> None:
         """현재 설치된 LoRA와 실제 Saver 의존 Node를 제출 전에 확인합니다."""
 
         selected_loras = []
@@ -174,7 +186,7 @@ class StyleGenerationService:
             if component["identifier"].startswith("lora:"):
                 selected_loras.append({"name": component["identifier"][5:]})
         if selected_loras:
-            validate_workflow_loras("anima", selected_loras, await self.server.comfy.lora_catalog())
+            validate_workflow_loras(workflow_identifier, selected_loras, await self.server.comfy.lora_catalog())
         required_nodes = set()
 
         def collect_dependencies(node_identifier: str) -> None:
@@ -302,7 +314,8 @@ class StyleGenerationService:
             if not evolution_context and self.server.style_evolution.store.find_open_evolution_batch(connection, project["active_evaluation_id"]):
                 raise StyleRevisionConflict("진화를 확정하거나 취소한 뒤 일반 조합을 추가해 주세요.")
         contract = json.loads(evaluation[0])
-        await self.preflight(contract["workflow"]["api"], [component for components in component_sets for component in components])
+        workflow_identifier = contract["workflow"]["identifier"]
+        await self.preflight(contract["workflow"]["api"], [component for components in component_sets for component in components], workflow_identifier)
         lora_names = [component["identifier"][5:] for components in component_sets for component in components if component["identifier"].startswith("lora:")]
         identities = await self.server.comfy.lora_identities(lora_names)
         if regeneration_source:
@@ -322,12 +335,20 @@ class StyleGenerationService:
         for case_index, prompt_case in enumerate(contract["prompt_cases"] if not evolution_context else []):
             case_sampling = prompt_case_sampling_settings(contract["sampling"], prompt_case)
             resolution_seed = random.Random(f"{case_sampling['seed']}:{prompt_case['identifier']}").randrange(2**31)
-            body = {"prompt": prompt_case["prompt"].replace("{artist}", ARTIST_INSERTION_MARKER),
+            protected_prompt = prompt_case["prompt"].replace("{artist}", ARTIST_INSERTION_MARKER)
+            if workflow_identifier in MOSS_WORKFLOW_NAMES:
+                protected_prompt = replace_moss_prompt_marker(prompt_case["prompt"], "{artist}", ARTIST_INSERTION_MARKER)
+            body = {"prompt": protected_prompt,
                     "negative": "\n".join(part for part in [contract["negative_prompt"], prompt_case.get("negativePrompt", "")] if part)}
-            positive_template, negative_template, _, _ = resolve_anima_prompts(body, [], resolution_seed)
+            prompt_resolver = resolve_moss_prompts if workflow_identifier in MOSS_WORKFLOW_NAMES else resolve_anima_prompts
+            positive_template, negative_template, _, _ = prompt_resolver(body, [], resolution_seed)
+            if workflow_identifier in MOSS_WORKFLOW_NAMES:
+                positive_prompt = await populate_moss_wildcards(self.server.comfy, positive_template, resolution_seed)
+            else:
+                positive_prompt = await self.server.comfy.populate_wildcards(positive_template, resolution_seed)
             resolved_cases.append({
                 "identifier": prompt_case["identifier"], "name": prompt_case["name"], "index": case_index + 1,
-                "prompt": await self.server.comfy.populate_wildcards(positive_template, resolution_seed),
+                "prompt": positive_prompt,
                 "negative": await self.server.comfy.populate_wildcards(negative_template, resolution_seed),
                 "resolutionSeed": resolution_seed, "seed": case_sampling["seed"],
             })
@@ -339,6 +360,10 @@ class StyleGenerationService:
                 resolved_cases.append({**reference_case, "seed": case_sampling["seed"]})
             generation_number = evolution_context["targetGeneration"]
             selection = {"mode": "evolution", **evolution_context["provenance"], "batchIdentifier": evolution_context["identifier"]}
+        if workflow_identifier in MOSS_WORKFLOW_NAMES:
+            for prompt_case in resolved_cases:
+                for components in component_sets:
+                    compose_artist_prompt(prompt_case["prompt"], components, workflow_identifier)
         selection.update(loraStrengthPolicy=STYLE_LORA_STRENGTH_POLICY_VERSION, loraClipStrength=FIXED_STYLE_LORA_CLIP_STRENGTH)
         plan_identifier = uuid.uuid4().hex
         candidates = [{"identifier": uuid.uuid4().hex, "label": combination_letter_label(index), "components": components} for index, components in enumerate(component_sets)]
@@ -398,7 +423,8 @@ class StyleGenerationService:
         with self.server.database._connect() as connection:
             row = connection.execute("SELECT contract_json FROM style_evaluation_revisions WHERE evaluation_id=? AND project_id=?", (plan["evaluationIdentifier"], project_identifier)).fetchone()
         components = [component for candidate in plan["candidates"] for component in candidate["components"]]
-        await self.preflight(json.loads(row[0])["workflow"]["api"], components)
+        contract = json.loads(row[0])
+        await self.preflight(contract["workflow"]["api"], components, contract["workflow"]["identifier"])
         file_names = [component["identifier"][5:] for component in components if component["identifier"].startswith("lora:")]
         identities = await self.server.comfy.lora_identities(file_names)
         for component in components:
@@ -420,6 +446,8 @@ class StyleGenerationService:
                     raise StyleRevisionConflict("다른 생성 요청에 사용한 Operation ID입니다.")
                 return existing["job_id"], []
             plan = self.store.plan(plan_identifier, project_identifier)
+            contract_row = connection.execute("SELECT contract_json FROM style_evaluation_revisions WHERE evaluation_id=? AND project_id=?", (plan["evaluationIdentifier"], project_identifier)).fetchone()
+            workflow_identifier = json.loads(contract_row[0])["workflow"]["identifier"]
             project = connection.execute("SELECT * FROM style_projects WHERE project_id=?", (project_identifier,)).fetchone()
             if not payload.retryFailedOnly and (project["active_evaluation_id"] != plan["evaluationIdentifier"] or project["revision"] != plan["projectRevision"]):
                 raise StyleRevisionConflict("계획 이후 프로젝트가 변경됐습니다. 새 계획을 확인해 주세요.")
@@ -464,11 +492,11 @@ class StyleGenerationService:
                     render_plan = {"projectIdentifier": project_identifier, "candidateIdentifier": candidate["identifier"], "components": candidate["components"],
                                    "case": prompt_case, "sampling": case_sampling, "evaluationIdentifier": plan["evaluationIdentifier"], "generationNumber": generation_number}
                     detail = {**common_detail, "resolved": {"style_render_identifier": render_identifier}}
-                    requests.append({"request_id": request_identifier, "job_id": job_identifier, "workflow": "anima", "status": "submitting", "output_stem": output_stem, "detail": detail})
+                    requests.append({"request_id": request_identifier, "job_id": job_identifier, "workflow": workflow_identifier, "status": "submitting", "output_stem": output_stem, "detail": detail})
                     render_records.append((render_identifier, candidate["identifier"], plan_identifier, prompt_case["identifier"], request_identifier, encode_snapshot(render_plan)))
             if not requests:
                 raise StyleRevisionConflict("실패·취소가 확인된 재시도 대상이 없습니다. 미확인 요청은 자동 재제출하지 않습니다.")
-            self.server.database.add_job(job_identifier, "anima", f"세대{generation_number:03}-{generation_sequence:02} 이미지 생성", requests, binding["folder_id"], origin="style", connection=connection)
+            self.server.database.add_job(job_identifier, workflow_identifier, f"세대{generation_number:03}-{generation_sequence:02} 이미지 생성", requests, binding["folder_id"], origin="style", connection=connection)
             if self.server.style_evolution.store.current_generation_number(connection, plan["evaluationIdentifier"]) == 0:
                 from .style_fork_snapshots import StyleForkSnapshotStore
 
@@ -516,10 +544,12 @@ class StyleGenerationService:
             if contract_row is None:
                 raise LookupError("제출 대기 중 스타일 평가 조건이 삭제됐습니다.")
             contract = json.loads(contract_row[0])
-        prompt_text = compose_artist_prompt(render_plan["case"]["prompt"], render_plan["components"])
+        workflow_identifier = contract["workflow"]["identifier"]
+        prompt_text = compose_artist_prompt(render_plan["case"]["prompt"], render_plan["components"], workflow_identifier)
         selected_loras = fixed_clip_style_lora_selections(render_plan["components"])
-        request_workflow, metadata_workflow = prepare_anima(contract["workflow"]["api"], contract["workflow"]["ui"], prompt_text,
-                                                          render_plan["case"]["negative"], render_plan["sampling"], selected_loras, request["output_stem"])
+        workflow_adapter = prepare_moss if workflow_identifier in MOSS_WORKFLOW_NAMES else prepare_anima
+        request_workflow, metadata_workflow = workflow_adapter(contract["workflow"]["api"], contract["workflow"]["ui"], prompt_text,
+                                                             render_plan["case"]["negative"], render_plan["sampling"], selected_loras, request["output_stem"])
         prepared = {"prompt": prompt_text, "negative": render_plan["case"]["negative"], "settings": render_plan["sampling"],
                     "loras": selected_loras, "wildcard_seed": render_plan["case"]["resolutionSeed"], "tag_seed": render_plan["case"]["resolutionSeed"],
                     "selected_path": [], "negative_selected_path": [], "style_render_identifier": render_identifier,

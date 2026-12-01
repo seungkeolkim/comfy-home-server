@@ -192,7 +192,7 @@ def test_style_workspace_and_plans_exclude_other_model_loras(tmp_path: Path) -> 
     with TestClient(application) as client:
         client.post("/api/login", json={"password": "test"}).raise_for_status()
         workspace = client.get("/api/style-workspace").json()
-        assert [component["identifier"] for component in workspace["components"]] == ["lora:first.safetensors"]
+        assert [component["identifier"] for component in workspace["components"]] == ["lora:first.safetensors", "lora:second.safetensors"]
         settings = {
             "name": "Model filtering", "pipelineIdentifier": "anima", "width": 64, "height": 96,
             "promptCases": [{"identifier": "still-life", "name": "정물", "prompt": "still_life"}],
